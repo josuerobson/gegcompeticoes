@@ -38,6 +38,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-11-28)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Visualização e Abertura de PIX de Faturas Pendentes e Cancelamento (`AdminPanel.tsx`, `server.ts`)**:
+  - Quando uma fatura já foi gerada e está pendente (`pending`), a rota `/api/club-invoices/generate` agora retorna os dados da fatura existente (PIX Copia e Cola e txId) em vez de estourar erro 400 (`Nenhum valor pendente de fatura para este clube/credor`), permitindo reabrir o QR Code a qualquer momento.
+  - No frontend, faturas pendentes ganharam card destacado com botão "Pagar com PIX" e botão "Cancelar", coluna de Ação na tabela de histórico para pagar o PIX, e o modal de detalhamento do campeonato identifica inscrições já faturadas com botão direto "Visualizar PIX da Fatura".
+  - Criado o endpoint `POST /api/club-invoices/:id/cancel` para estornar/cancelar faturas pendentes e liberar as inscrições caso o clube queira refaturar.
 - **Correção da Geração de Cobrança PIX Sicoob para Faturas de Clubes e Anuidades (`src/sicoob.ts`, `server.ts`)**:
   - Bacen e a API Pix do Sicoob exigem que, quando o nó `devedor` for enviado no payload de `PUT /cob/{txid}`, ele contenha obrigatoriamente `nome` e um documento fiscal válido (`cpf` de 11 dígitos OU `cnpj` de 14 dígitos).
   - Em `src/sicoob.ts`, `createOrUpdateCob` agora suporta `devedorCnpj` além de `devedorCpf`, normaliza os dígitos (11 dígitos para CPF, 14 dígitos para CNPJ) e só inclui o nó `devedor` na requisição se houver tanto o nome quanto um documento válido. Caso contrário, omite o nó `devedor` (que é 100% opcional na raiz de `/cob` no Bacen).

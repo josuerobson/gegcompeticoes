@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(sicoob): corrigir validacao do schema devedor e suporte a CNPJ na criacao de pix de fatura de clube` |
-| Data/hora | 2026-11-28T10:15:00-03:00 |
+| Mensagem | `feat(finance): exibir acao de pagamento e cancelamento em faturas pendentes e retornar pix existente no generate` |
+| Data/hora | 2026-11-28T11:00:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,24 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Visualização de Faturas Pendentes, Reabertura do Modal PIX e Cancelamento (`AdminPanel.tsx`, `server.ts`)**:
+  - **Problema**: O usuário informou que o PIX não estava gerando para pagamento, enviando duas telas:
+    1. A primeira tela mostrava o modal do "Campeonato Brasileiro de Atiradores 2026" com o erro em vermelho *"Nenhum valor pendente de fatura para este clube/credor."* ao clicar em "Pagar pendências deste campeonato".
+    2. A segunda tela mostrava "Fatura com o Clube Franqueador" com *"Nenhum valor pendente de fatura no momento"* e na tabela abaixo uma linha com a fatura de R$ 72.00 gerada com status "PENDENTE".
+  - **Causa Raiz**:
+    1. A fatura de R$ 72.00 foi gerada com sucesso às 10:24 e o PIX Copia e Cola / QR Code foi emitido pelo Sicoob.
+    2. Ao ser gerada, as 2 inscrições foram associadas a `club_invoice_id = 'inv_...'`.
+    3. Quando o usuário fechou o modal ou recarregou a página, a tela principal não exibia nenhum botão na tabela para reabrir o QR Code / Copia e Cola da fatura pendente.
+    4. Ao entrar no detalhamento do campeonato e clicar em "Pagar pendências deste campeonato", o backend tentava buscar inscrições com `club_invoice_id IS NULL`, encontrava 0 e retornava erro 400 *"Nenhum valor pendente de fatura para este clube/credor."*.
+  - **Solução Implementada**:
+    1. **Backend (`server.ts`)**: Na rota `POST /api/club-invoices/generate`, se não houver novas inscrições mas já existir uma fatura pendente ativa com PIX para aquele credor, o backend agora responde HTTP 200 devolvendo o PIX Copia e Cola e o txId existentes (`alreadyGenerated: true`), abrindo imediatamente o modal de pagamento em vez de estourar erro 400.
+    2. **Endpoint de Cancelamento**: Criado `POST /api/club-invoices/:id/cancel` para que o clube possa cancelar uma fatura pendente se desejar, liberando as inscrições de volta para faturamento limpo.
+    3. **Frontend (`AdminPanel.tsx`)**:
+       - Adicionado card visual de destaque em âmbar para faturas pendentes com botão "Pagar com PIX" (que reabre o modal com QR Code e Copia e Cola) e botão "Cancelar".
+       - Adicionada coluna "Ação" na tabela de histórico de faturas com botão direto "Pagar PIX".
+       - No modal de detalhamento do campeonato, o sistema agora detecta se as inscrições já pertencem a uma fatura pendente e altera o botão para "Visualizar PIX da Fatura".
+       - O fechamento e aprovação do modal PIX agora atualiza os dados globais do clube (`onRefreshData`).
 
 - **Correção da Validação de Schema no Sicoob PIX para Faturas de Clubes e Anuidades (`src/sicoob.ts`, `server.ts`)**:
   - **Problema**: Ao tentar gerar cobrança PIX para pagamento de faturas de franquia/clube ("Gerar Fatura e Pagar"), o Sicoob retornava erro HTTP 400: *"A requisição que busca alterar ou criar uma cobrança para pagamento imediato não respeita o schema ou está semanticamente errada."*

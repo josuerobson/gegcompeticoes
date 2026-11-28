@@ -11089,6 +11089,27 @@ app.post('/api/club-invoices/generate', requireAuth, async (req, res) => {
 
     const totalAmount = [...champRows.rows, ...idscRows.rows].reduce((sum, r) => sum + Number(r.club_owed_amount), 0);
     if (totalAmount <= 0) {
+      // Se não há novas inscrições não-faturadas, verifica se já existe uma fatura
+      // PENDENTE aguardando pagamento para este par clube/credor (com PIX já emitido).
+      // Se existir, devolve os dados da fatura existente para abrir o modal de pagamento,
+      // em vez de estourar erro 400.
+      const existingPending = await pool.query(
+        `SELECT id, total_amount, pix_copia_e_cola, tx_id FROM club_invoices
+         WHERE club_id = $1 AND creditor_club_id = $2 AND status = 'pending'
+         ORDER BY created_at DESC LIMIT 1`,
+        [clubId, creditorClubId]
+      );
+      if (existingPending.rows.length > 0 && existingPending.rows[0].pix_copia_e_cola && existingPending.rows[0].tx_id) {
+        const inv = existingPending.rows[0];
+        return res.status(200).json({
+          success: true,
+          invoiceId: inv.id,
+          totalAmount: Number(inv.total_amount),
+          pixCopiaECola: inv.pix_copia_e_cola,
+          txId: inv.tx_id,
+          alreadyGenerated: true,
+        });
+      }
       return res.status(400).json({ error: 'Nenhum valor pendente de fatura para este clube/credor.' });
     }
 
@@ -11133,6 +11154,29 @@ app.post('/api/club-invoices/generate', requireAuth, async (req, res) => {
   } catch (err: any) {
     console.error('Generate club invoice error:', err);
     res.status(500).json({ error: err.message || 'Erro ao gerar fatura.' });
+  }
+});
+
+// Cancela uma fatura pendente, desvinculando as inscrições para que possam ser faturadas novamente
+app.post('/api/club-invoices/:id/cancel', requireAuth, async (req, res) => {
+  try {
+    const currentUser = (req as any).user as User;
+    const invoiceId = req.params.id;
+    const invRes = await pool.query(`SELECT * FROM club_invoices WHERE id = $1`, [invoiceId]);
+    if (invRes.rows.length === 0) return res.status(404).json({ error: 'Fatura não encontrada.' });
+    const inv = invRes.rows[0];
+    const { allowed } = resolveClubInvoiceAccess(currentUser, inv.club_id);
+    if (!allowed) return res.status(403).json({ error: 'Apenas o administrador do clube ou o Administrador Master podem cancelar faturas.' });
+    if (inv.status === 'approved') return res.status(400).json({ error: 'Fatura já quitada não pode ser cancelada.' });
+
+    await pool.query(`UPDATE registrations SET club_invoice_id = NULL WHERE club_invoice_id = $1`, [invoiceId]);
+    await pool.query(`UPDATE idsc_registrations SET club_invoice_id = NULL WHERE club_invoice_id = $1`, [invoiceId]);
+    await pool.query(`UPDATE club_invoices SET status = 'cancelled' WHERE id = $1`, [invoiceId]);
+
+    res.json({ success: true, message: 'Fatura cancelada com sucesso.' });
+  } catch (err: any) {
+    console.error('Cancel club invoice error:', err);
+    res.status(500).json({ error: err.message || 'Erro ao cancelar fatura.' });
   }
 });
 

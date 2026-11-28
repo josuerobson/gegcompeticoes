@@ -10028,10 +10028,28 @@ export default function AdminPanel({
       if (!res.ok || !data.pixCopiaECola || !data.txId) throw new Error(data.error || 'Erro ao gerar fatura.');
       setInvoicePixModal({ pixCopiaECola: data.pixCopiaECola, txId: data.txId });
       await loadClubInvoiceData(currentUser.role === 'master_admin');
+      if (onRefreshData) await onRefreshData();
     } catch (err: any) {
       setInvoiceError(err.message || 'Erro ao gerar fatura.');
     } finally {
       setGeneratingInvoiceKey(null);
+    }
+  };
+
+  const handleCancelInvoice = async (invoiceId: string) => {
+    if (!currentUser) return;
+    if (!window.confirm('Deseja realmente cancelar esta cobrança pendente? As inscrições serão liberadas para serem faturadas novamente.')) return;
+    try {
+      const res = await fetch(`/api/club-invoices/${invoiceId}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser.id },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Erro ao cancelar fatura.');
+      await loadClubInvoiceData(currentUser.role === 'master_admin');
+      if (onRefreshData) await onRefreshData();
+    } catch (err: any) {
+      alert(err.message || 'Erro ao cancelar fatura.');
     }
   };
 
@@ -10058,6 +10076,8 @@ export default function AdminPanel({
       const data = await res.json();
       if (!res.ok || !data.pixCopiaECola || !data.txId) throw new Error(data.error || 'Erro ao gerar fatura.');
       setChampInvoicePixModal({ pixCopiaECola: data.pixCopiaECola, txId: data.txId });
+      await loadClubInvoiceData(currentUser.role === 'master_admin');
+      if (onRefreshData) await onRefreshData();
     } catch (err: any) {
       setChampInvoiceError(err.message || 'Erro ao gerar fatura.');
     } finally {
@@ -11298,8 +11318,48 @@ export default function AdminPanel({
                 {invoiceError && (
                   <div className="bg-red-50 text-red-700 p-2.5 rounded-xl text-[11px] font-semibold border border-red-200">{invoiceError}</div>
                 )}
+
+                {/* Faturas já geradas e aguardando pagamento */}
+                {invoiceHistory.filter(inv => inv.status === 'pending').map(inv => (
+                  <div key={inv.id} className="bg-amber-50 border border-amber-300 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-200 text-amber-900">
+                          Fatura Pendente
+                        </span>
+                        <p className="text-[11px] text-amber-800 font-semibold">Devido a {inv.creditorClubName}</p>
+                      </div>
+                      <p className="text-xl font-extrabold text-amber-950 font-mono mt-1">R$ {inv.totalAmount.toFixed(2)}</p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">Gerada em {new Date(inv.createdAt).toLocaleString()} · Aguardando pagamento via PIX</p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {inv.pixCopiaECola && (
+                        <button
+                          type="button"
+                          onClick={() => setInvoicePixModal({ pixCopiaECola: inv.pixCopiaECola!, txId: inv.txId || '' })}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shadow-xs"
+                        >
+                          <QrCode className="w-4 h-4" />
+                          Pagar com PIX
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleCancelInvoice(inv.id)}
+                        className="text-red-600 hover:text-red-700 hover:bg-red-50 text-[11px] font-semibold px-2.5 py-2 rounded-xl transition cursor-pointer border border-transparent hover:border-red-200"
+                        title="Cancelar esta fatura e liberar as inscrições para faturamento"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {/* Inscrições não-faturadas prontas para gerar nova fatura */}
                 {invoiceEntries.length === 0 ? (
-                  <p className="text-[11px] text-slate-400">Nenhum valor pendente de fatura no momento.</p>
+                  invoiceHistory.filter(inv => inv.status === 'pending').length === 0 && (
+                    <p className="text-[11px] text-slate-400">Nenhum valor pendente de fatura no momento.</p>
+                  )
                 ) : (
                   <div className="space-y-2">
                     {invoiceEntries.map(entry => {
@@ -11333,6 +11393,7 @@ export default function AdminPanel({
                           <th className="py-2">Credor</th>
                           <th className="py-2">Status</th>
                           <th className="py-2 text-right">Valor</th>
+                          <th className="py-2 text-right">Ação</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-50 text-slate-600">
@@ -11346,6 +11407,17 @@ export default function AdminPanel({
                               </span>
                             </td>
                             <td className="py-2 text-right font-mono font-bold text-slate-800">R$ {inv.totalAmount.toFixed(2)}</td>
+                            <td className="py-2 text-right">
+                              {inv.status === 'pending' && inv.pixCopiaECola && (
+                                <button
+                                  type="button"
+                                  onClick={() => setInvoicePixModal({ pixCopiaECola: inv.pixCopiaECola!, txId: inv.txId || '' })}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 rounded-md transition cursor-pointer"
+                                >
+                                  <QrCode className="w-3 h-3" /> Pagar PIX
+                                </button>
+                              )}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -11401,7 +11473,10 @@ export default function AdminPanel({
               pollEndpoint={`/api/club-invoices/by-tx/${invoicePixModal.txId}`}
               authHeaders={currentUser ? { 'x-user-id': currentUser.id } : undefined}
               title="PIX - Fatura Clube Franqueador"
-              onApproved={() => loadClubInvoiceData(false)}
+              onApproved={async () => {
+                await loadClubInvoiceData(false);
+                if (onRefreshData) await onRefreshData();
+              }}
               onClose={() => setInvoicePixModal(null)}
             />
           )}
@@ -11429,23 +11504,50 @@ export default function AdminPanel({
                     <div className="bg-red-50 text-red-700 p-2.5 rounded-xl text-[11px] font-semibold border border-red-200">{champInvoiceError}</div>
                   )}
 
-                  {detailPendingOwed.length > 0 && detailCreditorClubId && (
-                    <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div>
-                        <p className="text-[11px] text-purple-700 font-semibold">Devido a {detailCreditorClubName} — {detailPendingOwed.length} inscrição(ões) deste campeonato</p>
-                        <p className="text-lg font-extrabold text-purple-900 font-mono">R$ {detailPendingOwedTotal.toFixed(2)}</p>
+                  {detailPendingOwed.length > 0 && detailCreditorClubId && (() => {
+                    const matchingPendingInvoice = invoiceHistory.find(inv =>
+                      inv.status === 'pending' &&
+                      inv.creditorClubId === detailCreditorClubId &&
+                      detailRegs.some(r => r.clubInvoiceId === inv.id)
+                    );
+                    return (
+                      <div className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <p className="text-[11px] text-purple-700 font-semibold">
+                            {matchingPendingInvoice
+                              ? `Fatura já gerada — ${detailPendingOwed.length} inscrição(ões) aguardando pagamento`
+                              : `Devido a ${detailCreditorClubName} — ${detailPendingOwed.length} inscrição(ões) deste campeonato`}
+                          </p>
+                          <p className="text-lg font-extrabold text-purple-900 font-mono">
+                            R$ {(matchingPendingInvoice ? matchingPendingInvoice.totalAmount : detailPendingOwedTotal).toFixed(2)}
+                          </p>
+                          {matchingPendingInvoice && (
+                            <p className="text-[10px] text-purple-600 mt-0.5">Cobrança PIX emitida em {new Date(matchingPendingInvoice.createdAt).toLocaleString()}</p>
+                          )}
+                        </div>
+                        {matchingPendingInvoice && matchingPendingInvoice.pixCopiaECola ? (
+                          <button
+                            type="button"
+                            onClick={() => setChampInvoicePixModal({ pixCopiaECola: matchingPendingInvoice.pixCopiaECola!, txId: matchingPendingInvoice.txId || '' })}
+                            className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 shadow-xs"
+                          >
+                            <QrCode className="w-4 h-4" />
+                            Visualizar PIX da Fatura
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={generatingChampInvoice}
+                            onClick={() => handleGenerateChampionshipInvoice(detailChampionship.id, currentUser?.clubId || '', detailCreditorClubId)}
+                            className="bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
+                          >
+                            <QrCode className="w-4 h-4" />
+                            {generatingChampInvoice ? 'Gerando cobrança...' : 'Pagar pendências deste campeonato'}
+                          </button>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        disabled={generatingChampInvoice}
-                        onClick={() => handleGenerateChampionshipInvoice(detailChampionship.id, currentUser?.clubId || '', detailCreditorClubId)}
-                        className="bg-purple-700 hover:bg-purple-800 disabled:opacity-60 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
-                      >
-                        <QrCode className="w-4 h-4" />
-                        {generatingChampInvoice ? 'Gerando cobrança...' : 'Pagar pendências deste campeonato'}
-                      </button>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {detailStages.length === 0 ? (
                     <p className="text-xs text-slate-400">Nenhuma etapa cadastrada para este campeonato.</p>
