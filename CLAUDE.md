@@ -35,9 +35,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Legacy system parity.** Several `Painel Diretor` cadastro screens were rebuilt to match field-for-field specs from a legacy PHP system the user is migrating off of (raw HTML forms with generic field names like `info1`, `id4` were used as the source of truth — those internal names are not meaningful, only the field's label/position/options matter). Where this repo's data model needed to diverge from a first guess based on the legacy system, the actual legacy HTML always won. See "Painel Diretor module status" below for what's been aligned this way — don't assume an unconverted screen's fields are correct without checking for a legacy reference first.
 
-## Painel Diretor module status (as of 2026-11-27)
+## Painel Diretor module status (as of 2026-11-28)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Correção da Geração de Cobrança PIX Sicoob para Faturas de Clubes e Anuidades (`src/sicoob.ts`, `server.ts`)**:
+  - Bacen e a API Pix do Sicoob exigem que, quando o nó `devedor` for enviado no payload de `PUT /cob/{txid}`, ele contenha obrigatoriamente `nome` e um documento fiscal válido (`cpf` de 11 dígitos OU `cnpj` de 14 dígitos).
+  - Em `src/sicoob.ts`, `createOrUpdateCob` agora suporta `devedorCnpj` além de `devedorCpf`, normaliza os dígitos (11 dígitos para CPF, 14 dígitos para CNPJ) e só inclui o nó `devedor` na requisição se houver tanto o nome quanto um documento válido. Caso contrário, omite o nó `devedor` (que é 100% opcional na raiz de `/cob` no Bacen).
+  - Em `server.ts`, nas rotas `/api/club-invoices/generate` e `/api/clubs/:id/annuity/charge`, adicionada a seleção e repasse de `cnpj` do clube para `createOrUpdateCob`.
+  - Melhorado o tratamento de erro em `src/sicoob.ts` para anexar o detalhamento de violações de schema (`json.violacoes`) se houver.
 - **Filtro de Pesquisa de Atletas por Nome ou CPF nos Relatórios e Declarações do Clube (`ClubReportsViewer.tsx`, `textSearch.ts`)**:
   - Na tela de Relatórios e Declarações (`Painel Diretor > Gerenciamento Clube > Relatórios e Declarações`), busca e filtragem de atletas por **Nome** (com normalização de acentos e case-insensitive via `normalizeSearchText`) ou **CPF** (aceitando dígitos brutos desformatados ou CPF com pontuação), além de número de CR.
   - **Aba Declaração Individual**: campo de pesquisa interativo integrado na seleção do atleta com busca em tempo real, cards de sugestões rápidas para seleção em 1 clique, card visual do atleta selecionado com badge de CPF/CR e botão "Trocar Atleta", mantendo o `<select>` nativo perfeitamente sincronizado com as opções filtradas.

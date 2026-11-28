@@ -11097,8 +11097,9 @@ app.post('/api/club-invoices/generate', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Pagamentos via PIX (Sicoob) ainda não foram configurados pelo clube credor.' });
     }
 
-    const debtorClubRes = await pool.query('SELECT name FROM clubs WHERE id = $1', [clubId]);
+    const debtorClubRes = await pool.query('SELECT name, cnpj FROM clubs WHERE id = $1', [clubId]);
     const debtorClubName = debtorClubRes.rows[0]?.name || 'Clube filiado';
+    const debtorClubCnpj = debtorClubRes.rows[0]?.cnpj || undefined;
     const champIds = champRows.rows.map(r => r.id);
     const idscIds = idscRows.rows.map(r => r.id);
 
@@ -11111,6 +11112,7 @@ app.post('/api/club-invoices/generate', requireAuth, async (req, res) => {
       txid: txId,
       valor: totalAmount,
       devedorNome: debtorClubName,
+      devedorCnpj: debtorClubCnpj,
       solicitacaoPagador: `Fatura ${debtorClubName} - ${champIds.length + idscIds.length} inscrição(ões)`.slice(0, 140),
     });
 
@@ -11327,6 +11329,7 @@ app.post('/api/clubs/:id/annuity/charge', requireAuth, async (req, res) => {
       txid: txId,
       valor: Number(club.annuity_price),
       devedorNome: club.name,
+      devedorCnpj: club.cnpj || undefined,
       solicitacaoPagador: `Anuidade de clube filiado - ${club.name}`.slice(0, 140),
     });
 

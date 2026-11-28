@@ -182,8 +182,9 @@ export async function getSicoobAccessToken(config: SicoobConfig): Promise<string
 export interface CreateCobParams {
   txid: string;
   valor: number;
-  devedorNome: string;
+  devedorNome?: string;
   devedorCpf?: string;
+  devedorCnpj?: string;
   solicitacaoPagador: string;
   expiracaoSegundos?: number;
 }
@@ -200,17 +201,49 @@ export async function createOrUpdateCob(config: SicoobConfig, params: CreateCobP
     throw new Error('Chave PIX do Sicoob não configurada.');
   }
 
-  const devedor: Record<string, string> = { nome: params.devedorNome };
-  const cpfDigits = (params.devedorCpf || '').replace(/\D/g, '');
-  if (cpfDigits.length === 11) devedor.cpf = cpfDigits;
+  const rawCpf = (params.devedorCpf || '').replace(/\D/g, '');
+  const rawCnpj = (params.devedorCnpj || '').replace(/\D/g, '');
 
-  const bodyObj = {
+  let docType: 'cpf' | 'cnpj' | null = null;
+  let docValue = '';
+
+  if (rawCpf.length === 11) {
+    docType = 'cpf';
+    docValue = rawCpf;
+  } else if (rawCpf.length === 14) {
+    docType = 'cnpj';
+    docValue = rawCpf;
+  } else if (rawCnpj.length === 14) {
+    docType = 'cnpj';
+    docValue = rawCnpj;
+  } else if (rawCnpj.length === 11) {
+    docType = 'cpf';
+    docValue = rawCnpj;
+  }
+
+  // No padrão BACEN Pix (e API do Sicoob), se o nó `devedor` for enviado no PUT /cob/{txid},
+  // ele DEVE conter `nome` E exatamente um dos identificadores fiscais: `cpf` (11 dígitos)
+  // ou `cnpj` (14 dígitos). Se enviado com apenas `nome` e sem `cpf`/`cnpj`, a API do Sicoob
+  // rejeita a cobrança com HTTP 400 ("A requisição que busca alterar ou criar uma cobrança
+  // para pagamento imediato não respeita o schema ou está semanticamente errada.").
+  // Se não houver documento válido, o objeto `devedor` é OMITIDO (é opcional na raiz de /cob).
+  let devedor: { nome: string; cpf?: string; cnpj?: string } | undefined = undefined;
+  if (docType && params.devedorNome && params.devedorNome.trim()) {
+    devedor = {
+      nome: params.devedorNome.trim().slice(0, 200),
+      [docType]: docValue,
+    };
+  }
+
+  const bodyObj: Record<string, any> = {
     calendario: { expiracao: params.expiracaoSegundos ?? 3600 },
-    devedor,
     valor: { original: params.valor.toFixed(2) },
     chave: config.pixKey,
     solicitacaoPagador: params.solicitacaoPagador,
   };
+  if (devedor) {
+    bodyObj.devedor = devedor;
+  }
   const body = JSON.stringify(bodyObj);
 
   const { status, json } = await mtlsRequest(config, {
@@ -226,7 +259,10 @@ export async function createOrUpdateCob(config: SicoobConfig, params: CreateCobP
   });
 
   if (status < 200 || status >= 300) {
-    const detail = json?.detail || json?.message || json?.mensagem || JSON.stringify(json);
+    const violacoesMsg = Array.isArray(json?.violacoes) && json.violacoes.length > 0
+      ? ` (${json.violacoes.map((v: any) => `${v.propriedade || ''}: ${v.razao || ''}`).join('; ')})`
+      : '';
+    const detail = (json?.detail || json?.message || json?.mensagem || JSON.stringify(json)) + violacoesMsg;
     throw new Error(`Erro ao criar cobrança PIX no Sicoob (HTTP ${status}): ${detail}`);
   }
 

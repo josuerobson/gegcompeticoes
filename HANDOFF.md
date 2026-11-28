@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(franchise): expandir largura dos filtros de campeonatos e etapas e adicionar busca por nome` |
-| Data/hora | 2026-11-27T18:00:00-03:00 |
+| Mensagem | `fix(sicoob): corrigir validacao do schema devedor e suporte a CNPJ na criacao de pix de fatura de clube` |
+| Data/hora | 2026-11-28T10:15:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,16 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Correção da Validação de Schema no Sicoob PIX para Faturas de Clubes e Anuidades (`src/sicoob.ts`, `server.ts`)**:
+  - **Problema**: Ao tentar gerar cobrança PIX para pagamento de faturas de franquia/clube ("Gerar Fatura e Pagar"), o Sicoob retornava erro HTTP 400: *"A requisição que busca alterar ou criar uma cobrança para pagamento imediato não respeita o schema ou está semanticamente errada."*
+  - **Causa Raiz**: O schema do BACEN para a rota `PUT /cob/{txid}` exige que, caso o objeto `devedor` seja enviado, ele contenha `nome` E um dos campos `cpf` (11 dígitos) ou `cnpj` (14 dígitos). A função `createOrUpdateCob` enviava `devedor: { nome: params.devedorNome }` mesmo quando `params.devedorCpf` era indefinido (como nas faturas entre clubes). Como clubes têm CNPJ e não CPF de atleta, o objeto ficava sem documento fiscal e violava a regra `oneOf` do schema BACEN.
+  - **Solução**:
+    1. Suporte a `devedorCnpj` e extração inteligente de documentos (11 dígitos -> `cpf`, 14 dígitos -> `cnpj`).
+    2. Omissão defensiva do objeto `devedor` caso nenhum documento válido seja informado (no padrão BACEN, `devedor` é opcional na raiz do `/cob`, mas se enviado não pode estar sem documento).
+    3. Em `/api/club-invoices/generate` e `/api/clubs/:id/annuity/charge`, inclusão do `cnpj` da tabela `clubs` na chamada ao Sicoob.
+    4. Adicionado detalhamento de `json.violacoes` na mensagem de erro do Sicoob para rápida identificação de qualquer incompatibilidade.
+  - **O que NÃO fazer no futuro**: Nunca enviar o objeto `devedor` no payload do PIX apenas com `nome`, sem antes garantir que existe um `cpf` ou `cnpj` válido associado.
 
 - **Exibição do Nome Completo e Busca em Tempo Real no Filtro de Campeonatos e Etapas (`FranchiseFinancialReport.tsx`)**:
   - **Solicitação do Usuário**: "no filtro tem que ajustar de forma que de para ver o nome do campeonato inteiro e poder fltrar pelo nome" (com captura de tela demonstrando o popover estreito cortando os títulos com reticências `1ª Compe...`).
