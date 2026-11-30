@@ -9717,6 +9717,125 @@ app.post('/api/checkins/:id/checkout', requireAuth, async (req, res) => {
   }
 });
 
+// 3.1 Criar Check-in e Check-out Manual Retroativo pelo Clube (Datas Passadas)
+app.post('/api/checkins/manual', requireAuth, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const isAdmin = ['admin', 'master_admin', 'club_admin'].includes(currentUser.role);
+  if (!isAdmin) {
+    return res.status(403).json({ error: 'Apenas a administração do clube pode lançar check-ins manuais.' });
+  }
+
+  const {
+    userId,
+    clubId,
+    checkinAt,
+    checkoutAt,
+    notes,
+    training,
+  } = req.body;
+
+  if (!userId) {
+    return res.status(400).json({ error: 'O atleta deve ser informado.' });
+  }
+  if (!checkinAt) {
+    return res.status(400).json({ error: 'A data e hora de entrada (check-in) é obrigatória.' });
+  }
+
+  const resolvedClubId = clubId || currentUser.clubId || 'club_aranas';
+  const effectiveCheckin = new Date(checkinAt);
+  if (isNaN(effectiveCheckin.getTime())) {
+    return res.status(400).json({ error: 'Data de entrada inválida.' });
+  }
+
+  let effectiveCheckout: Date | null = null;
+  let durationMinutes: number | null = null;
+
+  if (checkoutAt) {
+    effectiveCheckout = new Date(checkoutAt);
+    if (!isNaN(effectiveCheckout.getTime())) {
+      durationMinutes = Math.max(0, Math.round((effectiveCheckout.getTime() - effectiveCheckin.getTime()) / 60000));
+    }
+  }
+
+  const id = `chk_manual_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+  const checkinNotes = notes?.trim() || 'Check-in manual registrado pela administração.';
+
+  try {
+    const insertRes = await pool.query(
+      `INSERT INTO club_checkins (
+        id, user_id, club_id, checkin_at, is_within_radius,
+        facial_match_score, facial_match_status, facial_notes,
+        status, checkout_at, checkout_by_user_id, checkout_notes, duration_minutes,
+        validated_at, validated_by_user_id, validation_notes
+      ) VALUES ($1, $2, $3, $4, true, 100, 'confirmed', 'Lançamento manual autorizado pela administração.',
+        'aprovado', $5, $6, $7, $8, NOW(), $9, 'Aprovado no lançamento manual.')
+      RETURNING *`,
+      [
+        id,
+        userId,
+        resolvedClubId,
+        effectiveCheckin.toISOString(),
+        effectiveCheckout ? effectiveCheckout.toISOString() : null,
+        effectiveCheckout ? currentUser.id : null,
+        effectiveCheckout ? checkinNotes : null,
+        durationMinutes,
+        currentUser.id,
+      ]
+    );
+
+    const createdCheckin = insertRes.rows[0];
+
+    // Se fornecido treinamento para registro simultâneo
+    if (training && (training.weaponName || training.weaponId)) {
+      const trainId = `train_man_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+      const formatterSPTime = new Intl.DateTimeFormat('pt-BR', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit', minute: '2-digit', hour12: false
+      });
+      const departureTimeStr = effectiveCheckout ? formatterSPTime.format(effectiveCheckout) : null;
+
+      await pool.query(
+        `INSERT INTO trainings (
+          id, user_id, club_id, date_time, departure_time, duration_minutes,
+          weapon_id, weapon_name, weapon_caliber, weapon_owner_type,
+          own_ammo_shots, club_ammo_shots, club_ammo_type, total_shots,
+          modality, score, notes, checkin_id, status, created_at
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6,
+          $7, $8, $9, $10,
+          $11, $12, $13, $14,
+          $15, $16, $17, $18, 'completed', NOW()
+        )`,
+        [
+          trainId,
+          userId,
+          resolvedClubId,
+          effectiveCheckin.toISOString(),
+          departureTimeStr,
+          durationMinutes,
+          training.weaponId || null,
+          training.weaponName || 'Arma Padrão',
+          training.weaponCaliber || '',
+          training.weaponOwnerType || 'propria',
+          Number(training.ownAmmoShots) || 0,
+          Number(training.clubAmmoShots) || 0,
+          training.clubAmmoType || 'recarga',
+          (Number(training.ownAmmoShots) || 0) + (Number(training.clubAmmoShots) || 0),
+          training.modality || 'Treino Livre',
+          Number(training.score) || 0,
+          training.notes || checkinNotes,
+          id,
+        ]
+      );
+    }
+
+    res.json({ success: true, checkin: mapCheckin(createdCheckin) });
+  } catch (err: any) {
+    console.error('Error creating manual checkin:', err);
+    res.status(500).json({ error: 'Erro ao criar check-in manual.' });
+  }
+});
+
 // 4. Athlete check-in history
 app.get('/api/checkins/me', requireAuth, async (req, res) => {
   const currentUser = (req as any).user as User;

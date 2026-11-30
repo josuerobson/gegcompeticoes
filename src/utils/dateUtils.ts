@@ -135,3 +135,36 @@ export function formatDisplayDateTime(val?: string | Date | null): string {
 
   return str;
 }
+
+/**
+ * Calcula a quantidade de dias restantes até uma determinada data (positiva no futuro, negativa se vencida, 0 se hoje).
+ */
+export function getDaysUntilDate(dateStr?: string | Date | null): number | null {
+  if (!dateStr) return null;
+  let d: Date;
+  if (dateStr instanceof Date) {
+    d = new Date(dateStr.getTime());
+  } else {
+    const raw = String(dateStr).trim();
+    if (!raw) return null;
+    const parts = raw.includes('T') ? raw.split('T')[0] : raw;
+    if (parts.includes('-')) {
+      const [y, m, day] = parts.split('-').map(Number);
+      d = new Date(y, m - 1, day);
+    } else if (parts.includes('/')) {
+      const [day, m, y] = parts.split('/').map(Number);
+      d = new Date(y, m - 1, day);
+    } else {
+      d = new Date(raw);
+    }
+  }
+  if (isNaN(d.getTime())) return null;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  d.setHours(0, 0, 0, 0);
+
+  const diffTime = d.getTime() - today.getTime();
+  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+}
+

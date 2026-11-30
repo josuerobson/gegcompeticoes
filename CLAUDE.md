@@ -38,6 +38,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-11-30)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Ajustes de Tabelas sem Rolagem de Página, Checkout com Treino, Alerta de GT 30 Dias e Check-in Retroativo (`CheckinsManager.tsx`, `AdminPanel.tsx`, `CompetitionResultsViewer.tsx`, `MemberProfile.tsx`, `server.ts`, `dateUtils.ts`)**:
+  - **Tabelas Contidas na Viewport**: As tabelas de Check-ins, Treinamentos, Campeonatos/Etapas e Resultados de Competições agora possuem `max-h-[calc(100vh-280px)]` e `overflow-y-auto`, com cabeçalho fixo (`sticky top-0`) e coluna de Ações fixa à direita (`sticky right-0`), mantendo a barra de rolagem horizontal sempre acessível sem precisar descer a página até o rodapé.
+  - **Checkout do Clube com Registro de Treino**: O modal de saída manual no `CheckinsManager.tsx` agora permite ao clube registrar o treinamento realizado pelo atleta (arma própria ou do clube, calibre, disparos própria/clube, tipo de munição, modalidade e pontuação).
+  - **Check-in Manual Retroativo**: Endpoint `POST /api/checkins/manual` e botão "+ Check-in Manual / Retroativo" no `CheckinsManager.tsx` para lançamento de presenças em datas passadas pelo clube com treino opcional vinculado.
+  - **Alerta Laranja de Vencimento de GT (30 dias)**: Destaque visual em tom laranja/âmbar (`amber`) na página do perfil do atleta para a Guia de Trânsito do atleta e de qualquer arma do acervo com vencimento nos próximos 30 dias (ou vencida), além da edição do campo no cadastro do atleta.
 - **Resolução do Sumiço de Posts com Fotos no Perfil do Atleta e Paginação do Feed (`server.ts`, `MemberProfile.tsx`, `FeedView.tsx`, `App.tsx`)**:
   - `GET /api/posts` agora suporta `userId` (`req.query.userId`), retornando as postagens específicas do atleta consultado no PostgreSQL.
   - `MemberProfile.tsx` busca todas as postagens do atleta diretamente (`/api/posts?userId=${selectedUser.id}&limit=100`), garantindo que 100% das fotos e posts do histórico sejam exibidos na aba "Fotos Publicadas", sem depender dos 12 posts clampados do feed global.

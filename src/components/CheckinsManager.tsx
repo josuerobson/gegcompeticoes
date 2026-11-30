@@ -2,17 +2,28 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Clock, MapPin, Search, Calendar, User, ShieldCheck, AlertTriangle,
   CheckCircle2, LogOut, Trash2, RefreshCw, Filter, Eye, X, Loader2,
-  ChevronLeft, ChevronRight, Navigation, FileText, Download, Printer, ExternalLink
+  ChevronLeft, ChevronRight, Navigation, FileText, Download, Printer, ExternalLink,
+  Plus, Target, Crosshair
 } from 'lucide-react';
-import { User as UserType, Club, ClubCheckin } from '../types';
+import { User as UserType, Club, ClubCheckin, Weapon, Modality, TrainingSession } from '../types';
 import { downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
+import { isWeaponLinkedToAthlete, normalizeSearchText, resolveWeaponSerial } from '../utils/textSearch';
 
 interface CheckinsManagerProps {
   currentUser: UserType | null;
   clubs: Club[];
+  users?: UserType[];
+  weapons?: Weapon[];
+  modalities?: Modality[];
 }
 
-export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerProps) {
+export default function CheckinsManager({
+  currentUser,
+  clubs,
+  users = [],
+  weapons = [],
+  modalities = []
+}: CheckinsManagerProps) {
   // Filters State
   const [athleteQuery, setAthleteQuery] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -33,6 +44,41 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
   const [checkoutNotes, setCheckoutNotes] = useState('');
   const [savingCheckout, setSavingCheckout] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+
+  // Manual Checkout with Training Link State
+  const [linkTrainingOnCheckout, setLinkTrainingOnCheckout] = useState(false);
+  const [existingCheckinTrainings, setExistingCheckinTrainings] = useState<TrainingSession[]>([]);
+  const [loadingExistingTrainings, setLoadingExistingTrainings] = useState(false);
+  const [checkoutSelectedWeaponId, setCheckoutSelectedWeaponId] = useState('');
+  const [checkoutWeaponName, setCheckoutWeaponName] = useState('');
+  const [checkoutWeaponCaliber, setCheckoutWeaponCaliber] = useState('');
+  const [checkoutWeaponOwnerType, setCheckoutWeaponOwnerType] = useState<'propria' | 'clube'>('propria');
+  const [checkoutOwnAmmoShots, setCheckoutOwnAmmoShots] = useState('');
+  const [checkoutClubAmmoShots, setCheckoutClubAmmoShots] = useState('');
+  const [checkoutClubAmmoType, setCheckoutClubAmmoType] = useState<'nova' | 'recarga'>('recarga');
+  const [checkoutModality, setCheckoutModality] = useState('Treino Livre');
+  const [checkoutScore, setCheckoutScore] = useState<number | ''>('');
+
+  // Retroactive Manual Check-in Modal (Datas Passadas)
+  const [isRetroCheckinModalOpen, setIsRetroCheckinModalOpen] = useState(false);
+  const [retroAthleteSearch, setRetroAthleteSearch] = useState('');
+  const [retroSelectedAthleteId, setRetroSelectedAthleteId] = useState('');
+  const [retroClubId, setRetroClubId] = useState('');
+  const [retroCheckinAt, setRetroCheckinAt] = useState('');
+  const [retroCheckoutAt, setRetroCheckoutAt] = useState('');
+  const [retroNotes, setRetroNotes] = useState('Check-in manual retroativo registrado pela administração.');
+  const [retroAddTraining, setRetroAddTraining] = useState(false);
+  const [retroWeaponId, setRetroWeaponId] = useState('');
+  const [retroWeaponName, setRetroWeaponName] = useState('');
+  const [retroWeaponCaliber, setRetroWeaponCaliber] = useState('');
+  const [retroWeaponOwnerType, setRetroWeaponOwnerType] = useState<'propria' | 'clube'>('propria');
+  const [retroOwnShots, setRetroOwnShots] = useState('');
+  const [retroClubShots, setRetroClubShots] = useState('');
+  const [retroClubAmmoType, setRetroClubAmmoType] = useState<'nova' | 'recarga'>('recarga');
+  const [retroModality, setRetroModality] = useState('Treino Livre');
+  const [retroScore, setRetroScore] = useState<number | ''>('');
+  const [savingRetroCheckin, setSavingRetroCheckin] = useState(false);
+  const [retroCheckinError, setRetroCheckinError] = useState('');
 
   // Photo Zoom Modal
   const [photoModalTarget, setPhotoModalTarget] = useState<ClubCheckin | null>(null);
@@ -452,11 +498,12 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
       if (e.key === 'Escape') {
         if (photoModalTarget) setPhotoModalTarget(null);
         if (checkoutTarget) setCheckoutTarget(null);
+        if (isRetroCheckinModalOpen) setIsRetroCheckinModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [photoModalTarget, checkoutTarget]);
+  }, [photoModalTarget, checkoutTarget, isRetroCheckinModalOpen]);
 
   // KPIs
   const stats = useMemo(() => {
@@ -471,12 +518,78 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
   }, [checkins]);
 
   // Open manual checkout modal
-  const startManualCheckout = (chk: ClubCheckin) => {
+  const startManualCheckout = async (chk: ClubCheckin) => {
     setCheckoutTarget(chk);
     setCheckoutDateTime(toLocalDatetimeInput(new Date()));
     setCheckoutNotes('Baixa manual de saída realizada pela administração do clube.');
     setCheckoutError('');
+    setLinkTrainingOnCheckout(false);
+    setCheckoutSelectedWeaponId('');
+    setCheckoutWeaponName('');
+    setCheckoutWeaponCaliber('');
+    setCheckoutWeaponOwnerType('propria');
+    setCheckoutOwnAmmoShots('');
+    setCheckoutClubAmmoShots('');
+    setCheckoutClubAmmoType('recarga');
+    setCheckoutModality('Treino Livre');
+    setCheckoutScore('');
+
+    setLoadingExistingTrainings(true);
+    try {
+      const res = await fetch(`/api/checkins/${chk.id}/trainings`, {
+        headers: { 'x-user-id': currentUser?.id || '' }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setExistingCheckinTrainings(data.trainings || []);
+      } else {
+        setExistingCheckinTrainings([]);
+      }
+    } catch {
+      setExistingCheckinTrainings([]);
+    } finally {
+      setLoadingExistingTrainings(false);
+    }
   };
+
+  // User/Weapon derivations for checkoutTarget
+  const checkoutAthleteUser = useMemo(() => {
+    if (!checkoutTarget) return null;
+    return users.find(u => u.id === checkoutTarget.userId) || null;
+  }, [checkoutTarget, users]);
+
+  const checkoutAthleteWeapons = useMemo(() => {
+    if (!checkoutTarget) return [];
+    return weapons.filter(w => isWeaponLinkedToAthlete(w, checkoutAthleteUser || { id: checkoutTarget.userId }));
+  }, [checkoutTarget, checkoutAthleteUser, weapons]);
+
+  // User/Weapon derivations for retroactive modal
+  const retroAthleteUser = useMemo(() => {
+    if (!retroSelectedAthleteId) return null;
+    return users.find(u => u.id === retroSelectedAthleteId) || null;
+  }, [retroSelectedAthleteId, users]);
+
+  const retroAthleteWeapons = useMemo(() => {
+    if (!retroSelectedAthleteId) return [];
+    return weapons.filter(w => isWeaponLinkedToAthlete(w, retroAthleteUser || { id: retroSelectedAthleteId }));
+  }, [retroSelectedAthleteId, retroAthleteUser, weapons]);
+
+  const clubWeapons = useMemo(() => {
+    return weapons.filter(w => w.ownerType === 'clube');
+  }, [weapons]);
+
+  const filteredRetroAthletes = useMemo(() => {
+    if (!retroAthleteSearch.trim()) {
+      return users.slice(0, 20);
+    }
+    const q = normalizeSearchText(retroAthleteSearch);
+    return users.filter(u => {
+      const name = normalizeSearchText(u.fullName || (u as any).name);
+      const cpf = (u.cpf || '').replace(/\D/g, '');
+      const cr = normalizeSearchText(u.crNumber);
+      return name.includes(q) || cpf.includes(q.replace(/\D/g, '')) || cr.includes(q);
+    }).slice(0, 25);
+  }, [users, retroAthleteSearch]);
 
   // Submit manual checkout
   const handleConfirmCheckout = async () => {
@@ -502,12 +615,153 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
         throw new Error(data.error || 'Erro ao dar checkout.');
       }
 
+      // If linking training on checkout
+      if (linkTrainingOnCheckout) {
+        if (!checkoutWeaponName.trim() && !checkoutSelectedWeaponId) {
+          throw new Error('Selecione ou informe a arma do treinamento.');
+        }
+
+        const own = Math.max(0, Number(checkoutOwnAmmoShots) || 0);
+        const club = Math.max(0, Number(checkoutClubAmmoShots) || 0);
+        if (own === 0 && club === 0) {
+          throw new Error('Informe ao menos a quantidade de disparos efetuados (própria ou do clube).');
+        }
+
+        const trainRes = await fetch('/api/trainings', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-user-id': currentUser?.id || '',
+          },
+          body: JSON.stringify({
+            targetUserId: checkoutTarget.userId,
+            checkinId: checkoutTarget.id,
+            clubId: checkoutTarget.clubId,
+            dateTime: checkoutTarget.checkinAt,
+            departureTime: checkoutDateTime ? new Date(checkoutDateTime).toISOString() : new Date().toISOString(),
+            weaponId: checkoutSelectedWeaponId || undefined,
+            weaponName: checkoutWeaponName || 'Arma informada no checkout',
+            weaponCaliber: checkoutWeaponCaliber || '',
+            weaponOwnerType: checkoutWeaponOwnerType,
+            ownAmmoShots: own,
+            clubAmmoShots: club,
+            clubAmmoType: checkoutClubAmmoType,
+            modality: checkoutModality || 'Treino Livre',
+            score: checkoutScore !== '' ? Number(checkoutScore) : 0,
+            notes: checkoutNotes ? `[Checkout Manual] ${checkoutNotes}` : 'Treino registrado na baixa manual pelo clube.',
+          }),
+        });
+
+        if (!trainRes.ok) {
+          const trainData = await trainRes.json();
+          console.warn('Erro ao salvar treino no checkout manual:', trainData.error);
+        }
+      }
+
       setCheckoutTarget(null);
       fetchCheckins();
     } catch (err: any) {
       setCheckoutError(err.message || 'Falha ao registrar saída.');
     } finally {
       setSavingCheckout(false);
+    }
+  };
+
+  // Open Retroactive Check-in Modal
+  const openRetroCheckinModal = () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayIn = new Date(yesterday);
+    yesterdayIn.setHours(9, 0, 0, 0);
+    const yesterdayOut = new Date(yesterday);
+    yesterdayOut.setHours(11, 0, 0, 0);
+
+    setRetroAthleteSearch('');
+    setRetroSelectedAthleteId('');
+    setRetroClubId(activeClub?.id || selectedClubId || (clubs[0]?.id || ''));
+    setRetroCheckinAt(toLocalDatetimeInput(yesterdayIn));
+    setRetroCheckoutAt(toLocalDatetimeInput(yesterdayOut));
+    setRetroNotes('Check-in manual retroativo registrado pela administração.');
+    setRetroAddTraining(false);
+    setRetroWeaponId('');
+    setRetroWeaponName('');
+    setRetroWeaponCaliber('');
+    setRetroWeaponOwnerType('propria');
+    setRetroOwnShots('');
+    setRetroClubShots('');
+    setRetroClubAmmoType('recarga');
+    setRetroModality('Treino Livre');
+    setRetroScore('');
+    setRetroCheckinError('');
+    setIsRetroCheckinModalOpen(true);
+  };
+
+  // Handle Create Retroactive Check-in
+  const handleCreateRetroCheckin = async () => {
+    if (!retroSelectedAthleteId) {
+      setRetroCheckinError('Selecione o atleta.');
+      return;
+    }
+    if (!retroCheckinAt) {
+      setRetroCheckinError('Informe a data e hora de entrada (check-in).');
+      return;
+    }
+
+    setSavingRetroCheckin(true);
+    setRetroCheckinError('');
+
+    try {
+      const payload: any = {
+        userId: retroSelectedAthleteId,
+        clubId: retroClubId || activeClub?.id || clubs[0]?.id,
+        checkinAt: new Date(retroCheckinAt).toISOString(),
+        checkoutAt: retroCheckoutAt ? new Date(retroCheckoutAt).toISOString() : undefined,
+        notes: retroNotes,
+      };
+
+      if (retroAddTraining) {
+        if (!retroWeaponName.trim() && !retroWeaponId) {
+          throw new Error('Informe ou selecione a arma do treinamento.');
+        }
+        const own = Math.max(0, Number(retroOwnShots) || 0);
+        const club = Math.max(0, Number(retroClubShots) || 0);
+        if (own === 0 && club === 0) {
+          throw new Error('Informe a quantidade de disparos (munição própria ou do clube).');
+        }
+        payload.training = {
+          weaponId: retroWeaponId || undefined,
+          weaponName: retroWeaponName || 'Arma informada no check-in retroativo',
+          weaponCaliber: retroWeaponCaliber || '',
+          weaponOwnerType: retroWeaponOwnerType,
+          ownAmmoShots: own,
+          clubAmmoShots: club,
+          clubAmmoType: retroClubAmmoType,
+          modality: retroModality || 'Treino Livre',
+          score: retroScore !== '' ? Number(retroScore) : 0,
+          notes: retroNotes,
+        };
+      }
+
+      const res = await fetch('/api/checkins/manual', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': currentUser?.id || '',
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao registrar check-in manual.');
+      }
+
+      setIsRetroCheckinModalOpen(false);
+      fetchCheckins();
+    } catch (err: any) {
+      setRetroCheckinError(err.message || 'Falha ao registrar check-in manual.');
+    } finally {
+      setSavingRetroCheckin(false);
     }
   };
 
@@ -559,6 +813,15 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
         </div>
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            onClick={openRetroCheckinModal}
+            className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm shadow-blue-600/20 cursor-pointer"
+            title="Lançar entrada e saída manualmente para atletas em datas passadas"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Check-in Manual / Retroativo
+          </button>
+
           <button
             onClick={exportCheckinsToPdf}
             disabled={exportingPdf || checkins.length === 0}
@@ -741,19 +1004,19 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
 
       {/* Table Content */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-700">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[10px]">
+        <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px]">
+          <table className="w-full text-left text-xs text-slate-700 border-collapse">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[10px] sticky top-0 z-20 shadow-2xs">
               <tr>
-                <th className="px-4 py-3">Atleta</th>
-                <th className="px-4 py-3">Nome do estande/Clube</th>
-                <th className="px-4 py-3">Entrada (Check-in)</th>
-                <th className="px-4 py-3">Saída (Check-out)</th>
-                <th className="px-4 py-3">Permanência</th>
-                <th className="px-4 py-3">GPS / Distância</th>
-                <th className="px-4 py-3">Biometria</th>
-                <th className="px-4 py-3">Validação</th>
-                <th className="px-4 py-3 text-right">Ações</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Atleta</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Nome do estande/Clube</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Entrada (Check-in)</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Saída (Check-out)</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Permanência</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">GPS / Distância</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Biometria</th>
+                <th className="px-3.5 py-2.5 whitespace-nowrap bg-slate-50">Validação</th>
+                <th className="px-3.5 py-2.5 text-right whitespace-nowrap sticky right-0 bg-slate-50 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -911,7 +1174,7 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
                       </td>
 
                       {/* Ações */}
-                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <td className="px-3.5 py-2 text-right whitespace-nowrap sticky right-0 bg-white/95 backdrop-blur-xs z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
                         <div className="flex items-center justify-end gap-1.5">
                           {isOpen && (
                             <button
@@ -1018,6 +1281,219 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
                 />
               </div>
 
+              {/* Opção de Vincular Treinamento no Checkout */}
+              <div className="pt-3 border-t border-slate-200/80 space-y-3">
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={linkTrainingOnCheckout}
+                    onChange={(e) => setLinkTrainingOnCheckout(e.target.checked)}
+                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                  />
+                  <Target className="w-4 h-4 text-emerald-600" />
+                  <span>Vincular / Registrar Treinamento nesta Saída</span>
+                </label>
+
+                {loadingExistingTrainings && (
+                  <div className="flex items-center gap-2 text-slate-500 text-xs py-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+                    <span>Verificando treinamentos existentes...</span>
+                  </div>
+                )}
+
+                {existingCheckinTrainings.length > 0 && (
+                  <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-xs text-blue-900">
+                    <span className="font-bold">ℹ️ Este check-in já possui {existingCheckinTrainings.length} treino(s) registrado(s):</span>
+                    <ul className="list-disc list-inside mt-1 space-y-0.5 text-[11px] text-blue-800">
+                      {existingCheckinTrainings.map(t => (
+                        <li key={t.id}>
+                          <strong>{t.weaponName}</strong> ({t.caliber || 'Sem calibre'}) — {t.totalShots} tiros — {t.modality || 'Treino Livre'}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {linkTrainingOnCheckout && (
+                  <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200 space-y-3 animate-in fade-in duration-150">
+                    <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wide block">
+                      Dados do Treinamento / Habitualidade
+                    </span>
+
+                    {/* Tipo de Posse da Arma */}
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Origem da Arma</label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckoutWeaponOwnerType('propria');
+                            setCheckoutSelectedWeaponId('');
+                            setCheckoutWeaponName('');
+                            setCheckoutWeaponCaliber('');
+                          }}
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-bold text-xs border transition cursor-pointer ${
+                            checkoutWeaponOwnerType === 'propria'
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-800 shadow-xs'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          🎯 Arma do Atleta
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCheckoutWeaponOwnerType('clube');
+                            setCheckoutSelectedWeaponId('');
+                            setCheckoutWeaponName('');
+                            setCheckoutWeaponCaliber('');
+                          }}
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-bold text-xs border transition cursor-pointer ${
+                            checkoutWeaponOwnerType === 'clube'
+                              ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-xs'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          🏛️ Arma do Clube
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Seleção de Arma */}
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                        Arma Utilizada {checkoutWeaponOwnerType === 'propria' ? '(Acervo do Atleta)' : '(Acervo do Clube)'}
+                      </label>
+                      <select
+                        value={checkoutSelectedWeaponId}
+                        onChange={(e) => {
+                          const wId = e.target.value;
+                          setCheckoutSelectedWeaponId(wId);
+                          const chosen = weapons.find(w => w.id === wId);
+                          if (chosen) {
+                            setCheckoutWeaponName(`${chosen.manufacturer || ''} ${chosen.model || ''}`.trim() || chosen.weaponNumber || 'Arma Cadastrada');
+                            setCheckoutWeaponCaliber(chosen.caliber || '');
+                          }
+                        }}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-emerald-500 outline-none transition"
+                      >
+                        <option value="">Selecione a arma na lista ou digite abaixo...</option>
+                        {(checkoutWeaponOwnerType === 'propria' ? checkoutAthleteWeapons : clubWeapons).map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.manufacturer} {w.model} ({w.caliber || 'S/C'}) — Série: {resolveWeaponSerial(w)} • Sigma: {w.sigmaNumber || 'N/A'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Nome e Calibre da Arma (caso queira digitar ou editar) */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modelo da Arma *</label>
+                        <input
+                          type="text"
+                          value={checkoutWeaponName}
+                          onChange={(e) => setCheckoutWeaponName(e.target.value)}
+                          placeholder="Ex: Taurus PT92"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Calibre *</label>
+                        <input
+                          type="text"
+                          value={checkoutWeaponCaliber}
+                          onChange={(e) => setCheckoutWeaponCaliber(e.target.value)}
+                          placeholder="Ex: 9mm, .40, .38"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Disparos */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Disparos (Própria)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={checkoutOwnAmmoShots}
+                          onChange={(e) => setCheckoutOwnAmmoShots(e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Disparos (Clube)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={checkoutClubAmmoShots}
+                          onChange={(e) => setCheckoutClubAmmoShots(e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
+                        />
+                      </div>
+                    </div>
+
+                    {Number(checkoutClubAmmoShots) > 0 && (
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipo Munição Clube</label>
+                        <div className="flex gap-2">
+                          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                            <input
+                              type="radio"
+                              name="checkoutClubAmmoType"
+                              value="recarga"
+                              checked={checkoutClubAmmoType === 'recarga'}
+                              onChange={() => setCheckoutClubAmmoType('recarga')}
+                            />
+                            <span>Recarga</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                            <input
+                              type="radio"
+                              name="checkoutClubAmmoType"
+                              value="nova"
+                              checked={checkoutClubAmmoType === 'nova'}
+                              onChange={() => setCheckoutClubAmmoType('nova')}
+                            />
+                            <span>Original / Nova</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Modalidade e Pontuação */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modalidade</label>
+                        <select
+                          value={checkoutModality}
+                          onChange={(e) => setCheckoutModality(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
+                        >
+                          <option value="Treino Livre">Treino Livre</option>
+                          {modalities.map(m => (
+                            <option key={m.id} value={m.name}>{m.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Pontos (Opcional)</label>
+                        <input
+                          type="number"
+                          value={checkoutScore}
+                          onChange={(e) => setCheckoutScore(e.target.value === '' ? '' : Number(e.target.value))}
+                          placeholder="Ex: 85"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {checkoutError && (
                 <div className="bg-red-50 text-red-700 p-2.5 rounded-xl text-[11px] font-semibold border border-red-200">
                   {checkoutError}
@@ -1045,6 +1521,348 @@ export default function CheckinsManager({ currentUser, clubs }: CheckinsManagerP
                   ) : (
                     <>
                       <CheckCircle2 className="w-3.5 h-3.5" /> Confirmar Saída
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Novo Check-in e Check-out Manual Retroativo (Datas Passadas) */}
+      {isRetroCheckinModalOpen && (
+        <div
+          onClick={() => setIsRetroCheckinModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg my-auto flex flex-col max-h-[92vh] overflow-hidden"
+          >
+            {/* Header */}
+            <div className="px-5 py-4 bg-slate-900 text-white flex items-center justify-between shrink-0 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-blue-400" />
+                <h3 className="font-bold text-sm">Lançamento de Check-in Manual / Retroativo</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRetroCheckinModalOpen(false)}
+                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 transition flex items-center justify-center cursor-pointer text-white"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Conteúdo */}
+            <div className="p-5 space-y-4 text-xs text-slate-800 overflow-y-auto flex-1">
+              <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 text-[11px] text-blue-900">
+                Permite ao clube cadastrar presenças ocorridas em datas passadas para fins de auditoria, histórico e habitualidade do atleta.
+              </div>
+
+              {/* Seleção do Atleta */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Atirador Desportivo *
+                </label>
+                <div className="space-y-1.5">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                    <input
+                      type="text"
+                      placeholder="Filtrar por nome, CPF ou CR do atleta..."
+                      value={retroAthleteSearch}
+                      onChange={(e) => setRetroAthleteSearch(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition"
+                    />
+                  </div>
+                  <select
+                    value={retroSelectedAthleteId}
+                    onChange={(e) => {
+                      setRetroSelectedAthleteId(e.target.value);
+                      setRetroWeaponId('');
+                      setRetroWeaponName('');
+                      setRetroWeaponCaliber('');
+                    }}
+                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-blue-500 outline-none transition"
+                  >
+                    <option value="">Selecione o atleta...</option>
+                    {filteredRetroAthletes.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.fullName || (u as any).name} — CPF: {u.cpf || '—'} {u.crNumber ? `• CR: ${u.crNumber}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Seleção de Clube / Estande */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Estande / Clube de Tiro *
+                </label>
+                <select
+                  value={retroClubId}
+                  onChange={(e) => setRetroClubId(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition"
+                >
+                  {clubs.map(c => (
+                    <option key={c.id} value={c.id}>{c.name || c.fantasyName}</option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Datas de Entrada e Saída */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Data/Hora de Entrada *
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={retroCheckinAt}
+                    onChange={(e) => setRetroCheckinAt(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Data/Hora de Saída (Opcional)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={retroCheckoutAt}
+                    onChange={(e) => setRetroCheckoutAt(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Observação */}
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Observações do Gestor</label>
+                <textarea
+                  rows={2}
+                  value={retroNotes}
+                  onChange={(e) => setRetroNotes(e.target.value)}
+                  placeholder="Ex: Treino realizado em data anterior registrado manualmente pelo clube..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition"
+                />
+              </div>
+
+              {/* Registro de Treinamento Opcional */}
+              <div className="pt-3 border-t border-slate-200/80 space-y-3">
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={retroAddTraining}
+                    onChange={(e) => setRetroAddTraining(e.target.checked)}
+                    className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <Target className="w-4 h-4 text-blue-600" />
+                  <span>Registrar Treinamento / Habitualidade Simultâneo</span>
+                </label>
+
+                {retroAddTraining && (
+                  <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200 space-y-3 animate-in fade-in duration-150">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Origem da Arma</label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRetroWeaponOwnerType('propria');
+                            setRetroWeaponId('');
+                            setRetroWeaponName('');
+                            setRetroWeaponCaliber('');
+                          }}
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-bold text-xs border transition cursor-pointer ${
+                            retroWeaponOwnerType === 'propria'
+                              ? 'bg-blue-50 border-blue-500 text-blue-800 shadow-xs'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          🎯 Arma do Atleta
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRetroWeaponOwnerType('clube');
+                            setRetroWeaponId('');
+                            setRetroWeaponName('');
+                            setRetroWeaponCaliber('');
+                          }}
+                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-bold text-xs border transition cursor-pointer ${
+                            retroWeaponOwnerType === 'clube'
+                              ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-xs'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          🏛️ Arma do Clube
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                        Arma Utilizada {retroWeaponOwnerType === 'propria' ? '(Acervo do Atleta)' : '(Acervo do Clube)'}
+                      </label>
+                      <select
+                        value={retroWeaponId}
+                        onChange={(e) => {
+                          const wId = e.target.value;
+                          setRetroWeaponId(wId);
+                          const chosen = weapons.find(w => w.id === wId);
+                          if (chosen) {
+                            setRetroWeaponName(`${chosen.manufacturer || ''} ${chosen.model || ''}`.trim() || chosen.weaponNumber || 'Arma Cadastrada');
+                            setRetroWeaponCaliber(chosen.caliber || '');
+                          }
+                        }}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-blue-500 outline-none transition"
+                      >
+                        <option value="">Selecione na lista ou digite abaixo...</option>
+                        {(retroWeaponOwnerType === 'propria' ? retroAthleteWeapons : clubWeapons).map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.manufacturer} {w.model} ({w.caliber || 'S/C'}) — Série: {resolveWeaponSerial(w)} • Sigma: {w.sigmaNumber || 'N/A'}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modelo da Arma *</label>
+                        <input
+                          type="text"
+                          value={retroWeaponName}
+                          onChange={(e) => setRetroWeaponName(e.target.value)}
+                          placeholder="Ex: Glock G17"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-blue-500 outline-none transition"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Calibre *</label>
+                        <input
+                          type="text"
+                          value={retroWeaponCaliber}
+                          onChange={(e) => setRetroWeaponCaliber(e.target.value)}
+                          placeholder="Ex: 9mm"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-blue-500 outline-none transition"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Disparos (Própria)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={retroOwnShots}
+                          onChange={(e) => setRetroOwnShots(e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-blue-500 outline-none transition"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Disparos (Clube)</label>
+                        <input
+                          type="number"
+                          min="0"
+                          value={retroClubShots}
+                          onChange={(e) => setRetroClubShots(e.target.value)}
+                          placeholder="0"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-blue-500 outline-none transition"
+                        />
+                      </div>
+                    </div>
+
+                    {Number(retroClubShots) > 0 && (
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipo Munição Clube</label>
+                        <div className="flex gap-2">
+                          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                            <input
+                              type="radio"
+                              name="retroClubAmmoType"
+                              value="recarga"
+                              checked={retroClubAmmoType === 'recarga'}
+                              onChange={() => setRetroClubAmmoType('recarga')}
+                            />
+                            <span>Recarga</span>
+                          </label>
+                          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                            <input
+                              type="radio"
+                              name="retroClubAmmoType"
+                              value="nova"
+                              checked={retroClubAmmoType === 'nova'}
+                              onChange={() => setRetroClubAmmoType('nova')}
+                            />
+                            <span>Original / Nova</span>
+                          </label>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modalidade</label>
+                        <select
+                          value={retroModality}
+                          onChange={(e) => setRetroModality(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-blue-500 outline-none transition"
+                        >
+                          <option value="Treino Livre">Treino Livre</option>
+                          {modalities.map(m => (
+                            <option key={m.id} value={m.name}>{m.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Pontuação</label>
+                        <input
+                          type="number"
+                          value={retroScore}
+                          onChange={(e) => setRetroScore(e.target.value === '' ? '' : Number(e.target.value))}
+                          placeholder="Ex: 90"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-blue-500 outline-none transition"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {retroCheckinError && (
+                <div className="bg-red-50 text-red-700 p-2.5 rounded-xl text-[11px] font-semibold border border-red-200">
+                  {retroCheckinError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsRetroCheckinModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold hover:bg-slate-50 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCreateRetroCheckin}
+                  disabled={savingRetroCheckin || !retroSelectedAthleteId || !retroCheckinAt}
+                  className="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-5 py-2 rounded-xl font-bold transition shadow-md shadow-blue-600/20 flex items-center gap-1.5 cursor-pointer"
+                >
+                  {savingRetroCheckin ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Registrando...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Registrar Check-in
                     </>
                   )}
                 </button>

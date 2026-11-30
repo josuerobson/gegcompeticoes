@@ -11,13 +11,14 @@ import ClaimWeaponModal from './ClaimWeaponModal';
 import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, isWeaponLinkedToAthlete, isWeaponClaimable } from '../utils/textSearch';
 import { annuityStatus, ANNUITY_STATUS_LABELS } from '../utils/financeReports';
 import { downloadPdfFromElement, downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
-import { getLocalSaoPauloDateTime, formatDisplayDateTime } from '../utils/dateUtils';
+import { getLocalSaoPauloDateTime, formatDisplayDateTime, getDaysUntilDate } from '../utils/dateUtils';
 import { formatExitAndDuration } from '../utils/habitualitiesExport';
 import {
   ShieldCheck, HelpCircle, Activity, Award, Grid, Target, CheckCircle2, XCircle, MapPin,
   DollarSign, Calendar, CreditCard, LogOut, FileText, Trophy,
   Disc, Printer, Plus, Trash2, ShieldAlert, ChevronRight, ChevronLeft, ChevronDown, Info, PlusCircle, X, UserCog, Camera, Pencil,
-  Clock, Copy, QrCode, Images, Heart, MessageCircle, Send, Bookmark, Maximize2, Share2, Repeat, Loader2, Menu, Search, Eye, Download
+  Clock, Copy, QrCode, Images, Heart, MessageCircle, Send, Bookmark, Maximize2, Share2, Repeat, Loader2, Menu, Search, Eye, Download,
+  AlertTriangle
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { compressUploadImage } from '../utils/imageCompressor';
@@ -2163,6 +2164,26 @@ export default function MemberProfile({
     return champ ? champ.title : 'Campeonato G&G Competições';
   };
 
+  // Armas vinculadas ao atleta sendo exibido
+  const athleteWeapons = useMemo(() => {
+    return (weapons || []).filter(w => isWeaponLinkedToAthlete(w, selectedUser));
+  }, [weapons, selectedUser]);
+
+  // Armas com Guia de Trânsito a vencer nos próximos 30 dias (ou já vencidas)
+  const expiringWeapons = useMemo(() => {
+    return athleteWeapons.filter(w => {
+      const days = getDaysUntilDate(w.gtExpirationDate);
+      return days != null && days <= 30;
+    });
+  }, [athleteWeapons]);
+
+  // Dias restantes da Guia de Trânsito do próprio atleta
+  const athleteGtDays = useMemo(() => {
+    return getDaysUntilDate(selectedUser.guiaTransitoExpiry);
+  }, [selectedUser.guiaTransitoExpiry]);
+
+  const isAthleteGtExpiringSoon = athleteGtDays != null && athleteGtDays <= 30;
+
   // Card "Habitualidade: Últimos 12 meses" e Modal de Auditoria
   // Alinhado rigorosamente com a mesma regra e datas reais da declaração de habitualidade
   const twelveMonthsHabitualities = useMemo(() => {
@@ -2673,6 +2694,83 @@ export default function MemberProfile({
                       {totalClubAmmo} un
                     </span>
                   </div>
+
+                  {/* Guia de Trânsito do Atleta */}
+                  <div className={`flex justify-between items-center p-2.5 rounded-lg border transition ${
+                    isAthleteGtExpiringSoon
+                      ? 'bg-amber-50 border-amber-300 text-amber-900 ring-1 ring-amber-400/40'
+                      : 'bg-slate-50 border-slate-100 text-slate-800'
+                  }`}>
+                    <div className="flex items-center gap-1.5">
+                      {isAthleteGtExpiringSoon && <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />}
+                      <span className="text-slate-450 font-sans text-[11px]">Guia de Trânsito</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-right font-mono">
+                      <span className={`font-bold ${isAthleteGtExpiringSoon ? 'text-amber-800' : 'text-slate-800'}`}>
+                        {selectedUser.guiaTransitoExpiry
+                          ? (selectedUser.guiaTransitoExpiry.includes('-')
+                              ? selectedUser.guiaTransitoExpiry.split('-').reverse().join('/')
+                              : selectedUser.guiaTransitoExpiry)
+                          : 'Não cadastrada'}
+                      </span>
+                      {isAthleteGtExpiringSoon && (
+                        <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-amber-500 text-white shadow-2xs">
+                          {athleteGtDays != null && athleteGtDays < 0
+                            ? 'Vencida'
+                            : athleteGtDays === 0
+                              ? 'Hoje'
+                              : `${athleteGtDays}d`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Alerta de Armas com Guia de Trânsito a Vencer em até 30 dias */}
+                  {expiringWeapons.length > 0 && (
+                    <div className="bg-amber-50 border-2 border-amber-400 rounded-xl p-3 space-y-2 text-xs shadow-2xs">
+                      <div className="flex items-center gap-1.5 text-amber-900 font-bold">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span className="font-sans text-[11px] uppercase tracking-wide">
+                          Arma(s) com GT a Vencer (30 dias)
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 font-sans">
+                        {expiringWeapons.map((w) => {
+                          const days = getDaysUntilDate(w.gtExpirationDate);
+                          const dateStr = w.gtExpirationDate
+                            ? (w.gtExpirationDate.includes('-')
+                                ? w.gtExpirationDate.split('-').reverse().join('/')
+                                : w.gtExpirationDate)
+                            : '—';
+                          return (
+                            <div
+                              key={w.id}
+                              className="bg-white/95 p-2 rounded-lg border border-amber-300 flex justify-between items-center text-[11px]"
+                            >
+                              <div className="min-w-0 pr-2">
+                                <p className="font-bold text-slate-800 truncate">
+                                  {w.manufacturer} {w.model} ({w.caliber || 'S/C'})
+                                </p>
+                                <p className="text-[10px] text-slate-500 font-mono truncate">
+                                  Série: {resolveWeaponSerial(w)} • Sigma: {w.sigmaNumber || '—'}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="font-bold text-amber-900 block font-mono">{dateStr}</span>
+                                <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 inline-block mt-0.5">
+                                  {days != null && days < 0
+                                    ? `Vencida há ${Math.abs(days)}d`
+                                    : days === 0
+                                      ? 'Vence hoje'
+                                      : `Vence em ${days}d`}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -2853,6 +2951,7 @@ export default function MemberProfile({
                       motherName: profileForm.motherName,
                       crNumber: profileForm.isCac ? profileForm.crNumber : null,
                       crValidity: profileForm.isCac ? profileForm.crValidity : null,
+                      guiaTransitoExpiry: profileForm.isCac ? profileForm.guiaTransitoExpiry : null,
                       militaryRegion: profileForm.isCac ? profileForm.militaryRegion : null,
                       clubAffiliationDate: profileForm.isCac ? profileForm.clubAffiliationDate : null,
                       nationality: profileForm.nationality
@@ -2897,6 +2996,7 @@ export default function MemberProfile({
                       <>
                         <ProfileField label="CR" placeholder="Ex: CR-102938-DF" value={profileForm.crNumber} onChange={v => setProfileForm({ ...profileForm, crNumber: v })} />
                         <ProfileField label="Validade CR" type="date" value={profileForm.crValidity} onChange={v => setProfileForm({ ...profileForm, crValidity: v })} />
+                        <ProfileField label="Vencimento Guia de Trânsito" type="date" value={profileForm.guiaTransitoExpiry} onChange={v => setProfileForm({ ...profileForm, guiaTransitoExpiry: v })} />
                         <ProfileField label="Região Militar" value={profileForm.militaryRegion} onChange={v => setProfileForm({ ...profileForm, militaryRegion: v })} />
                         <ProfileField label="Data de filiação ao clube" type="date" value={profileForm.clubAffiliationDate} onChange={v => setProfileForm({ ...profileForm, clubAffiliationDate: v })} />
                       </>
@@ -4373,6 +4473,17 @@ export default function MemberProfile({
                                     <div className="text-[11px] text-slate-600 font-medium mt-0.5 truncate">
                                       {w.manufacturer} {w.model} <span className="text-blue-600 font-mono text-[10px]">({w.caliber || 'Sem calibre'})</span>
                                       {claimable && <span className="text-amber-600 font-semibold"> • Sem CPF vinculado</span>}
+                                      {w.gtExpirationDate && (() => {
+                                        const days = getDaysUntilDate(w.gtExpirationDate);
+                                        if (days != null && days <= 30) {
+                                          return (
+                                            <span className="text-amber-800 bg-amber-100 border border-amber-300 font-bold px-1.5 py-0.5 rounded text-[10px] ml-1.5 inline-block">
+                                              ⚠️ GT {days < 0 ? `vencida há ${Math.abs(days)}d` : days === 0 ? 'vence hoje' : `vence em ${days}d`}
+                                            </span>
+                                          );
+                                        }
+                                        return null;
+                                      })()}
                                     </div>
                                   </button>
                                   <div className="flex items-center gap-1.5 shrink-0">

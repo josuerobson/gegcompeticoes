@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(posts): suporte a userId em /api/posts, busca dedicada de fotos no perfil e paginacao no feed` |
-| Data/hora | 2026-11-30T19:05:00-03:00 |
+| Mensagem | `feat: tabelas sem rolagem de pagina, checkout do clube com treino, alerta laranja GT 30 dias e checkin retroativo` |
+| Data/hora | 2026-11-30T19:38:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,21 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Tabelas Contidas na Viewport, Checkout com Treino, Alerta de GT 30 Dias e Check-in Retroativo (`CheckinsManager.tsx`, `AdminPanel.tsx`, `CompetitionResultsViewer.tsx`, `MemberProfile.tsx`, `server.ts`, `dateUtils.ts`)**:
+  - **1) Ajuste de Tabelas com Rolagem Contida e Ações Fixas**:
+    - **Problema**: No computador, tabelas extensas (Check-ins, Treinamentos, Campeonatos/Etapas e Resultados) expandiam a tela inteira verticalmente, forçando o usuário a rolar centenas de linhas até o final da página só para alcançar a barra de rolagem horizontal e conseguir ver as funções/ações à direita.
+    - **Solução**: Contenedores de tabela receberam `overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px] border border-slate-200 rounded-xl`. Os cabeçalhos (`thead`) foram congelados no topo (`sticky top-0 z-20 shadow-2xs`), a barra de rolagem horizontal permanece sempre visível na viewport sem precisar descer a página, e a coluna de Ações foi congelada à direita com sombra suave (`sticky right-0 bg-slate-50/bg-white z-10/20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]`), permitindo interagir com qualquer botão de ação imediatamente.
+  - **2) Checkout do Clube com Opção de Vincular Treinamento / Habitualidade**:
+    - **Problema**: O atleta que fazia seu próprio check-out podia registrar treino/arma/tiros, mas quando o clube realizava a baixa manual para atletas que esqueceram de dar saída, não havia como registrar o treino realizado.
+    - **Solução**: No modal de checkout manual (`startManualCheckout` em `CheckinsManager.tsx`), adicionada verificação automática de treinos já vinculados para o check-in e checkbox/seção "Vincular / Registrar Treinamento nesta Saída" com as mesmas opções do checkout do atleta: escolha entre arma do atleta ou do clube, seleção no acervo ou preenchimento manual, quantidade de tiros de munição própria e do clube, tipo de munição do clube (recarga ou nova), modalidade e pontuação.
+  - **3) Alerta Laranja de Vencimento da Guia de Trânsito e de Armas em até 30 Dias**:
+    - **Problema**: Atletas e diretores precisavam identificar rapidamente quando a Guia de Trânsito do atleta ou de suas armas cadastradas estavam prestes a expirar.
+    - **Solução**: Criada a função utilitária `getDaysUntilDate` em `src/utils/dateUtils.ts`. No perfil do atleta (`MemberProfile.tsx`), tanto a Guia de Trânsito geral do atleta quanto as armas do acervo com vencimento em até 30 dias (ou já vencidas) são destacadas em cor laranja/âmbar (`bg-amber-50 text-amber-900 border-amber-300`) no card de Situação Associativa no topo/lateral, no formulário de edição de "Meu Cadastro" (com persistência via `PATCH /api/users/me/profile`), e nas listagens e dropdowns de armas com badges informativos de dias restantes (`⚠️ GT vence em Xd` / `⚠️ GT Vencida`).
+  - **4) Check-in e Check-out Manual Retroativo pelo Clube (Datas Passadas)**:
+    - **Problema**: O clube não possuía forma de registrar presenças e saídas ocorridas em datas passadas que não foram registradas em tempo real.
+    - **Solução**: Criado o endpoint backend `POST /api/checkins/manual` em `server.ts` e o modal "+ Check-in Manual / Retroativo" no topo do `CheckinsManager.tsx`. O clube seleciona o atleta (com busca reativa por nome, CPF e CR), estande/clube, data e hora de entrada e saída no passado, observações do gestor e opção de cadastrar o treino simultaneamente de forma atômica no banco de dados.
+  - **O que NÃO fazer no futuro**: Não remover as classes `max-h-[calc(100vh-280px)]` ou `sticky right-0` das tabelas de dados para não quebrar a ergonomia de visualização em computadores.
 
 - **Resolução do Sumiço de Posts com Fotos no Perfil do Atleta e Paginação do Feed (`server.ts`, `MemberProfile.tsx`, `FeedView.tsx`, `App.tsx`)**:
   - **Problema**: Clientes relataram que posts com fotos estavam desaparecendo do perfil (ex: atleta Gilson tinha dezenas de fotos cadastradas no histórico e na tela de perfil só apareciam 2 fotos).

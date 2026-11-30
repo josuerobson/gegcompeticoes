@@ -3521,19 +3521,19 @@ function TreinamentosCompeticoesAdminPanel({
             <p className="text-xs">Nenhum treinamento encontrado com os critérios de busca.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px] border border-slate-200 rounded-xl">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
-                  <th className="py-2.5 px-3">Atleta</th>
-                  <th className="py-2.5 px-3">Data / Hora</th>
-                  <th className="py-2.5 px-3">Arma / Calibre</th>
-                  <th className="py-2.5 px-3 text-center">Posse</th>
-                  <th className="py-2.5 px-3 text-center">Tiros Próprios</th>
-                  <th className="py-2.5 px-3 text-center">Tiros Clube</th>
-                  <th className="py-2.5 px-3 text-center">Total Tiros</th>
-                  <th className="py-2.5 px-3">Modalidade / Score</th>
-                  <th className="py-2.5 px-3 text-right">Ação</th>
+              <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-2xs">
+                <tr className="text-slate-500 font-mono text-[10px] uppercase">
+                  <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Atleta</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Data / Hora</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Arma / Calibre</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Posse</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Tiros Próprios</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Tiros Clube</th>
+                  <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Total Tiros</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Modalidade / Score</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap sticky right-0 bg-slate-50 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">Ação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -3577,7 +3577,7 @@ function TreinamentosCompeticoesAdminPanel({
                         <div className="font-medium">{t.modality || 'Treino Livre'}</div>
                         <div className="text-[10px] text-emerald-700 font-mono font-bold">{t.score ?? 0} pts</div>
                       </td>
-                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap sticky right-0 bg-white/95 backdrop-blur-xs z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
                         <button
                           onClick={() => handleToggleHideTraining(t.id, !t.hidden)}
                           disabled={hidingId === t.id}
@@ -12552,7 +12552,7 @@ export default function AdminPanel({
 
 
       case 'checkins':
-        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} />;
+        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} users={users || []} weapons={weapons || []} modalities={modalities || []} />;
 
       case 'validar_checkins':
         return (
@@ -14055,7 +14055,7 @@ export default function AdminPanel({
       }
 
       case 'checkins':
-        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} />;
+        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} users={users || []} weapons={weapons || []} modalities={modalities || []} />;
 
       case 'novo_campeonato':
         return (
@@ -14569,17 +14569,17 @@ export default function AdminPanel({
                 )}
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px] border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
-                      <th className="py-3 px-2">Campeonato</th>
-                      <th className="py-3 px-2">Período</th>
-                      <th className="py-3 px-2 text-center">Etapas</th>
-                      <th className="py-3 px-2 text-center">Inscritos</th>
-                      <th className="py-3 px-2 text-center">Arrecadação</th>
-                      <th className="py-3 px-2 text-center">Ranking</th>
-                      <th className="py-3 px-2 text-center">Ação</th>
+                  <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-2xs">
+                    <tr className="text-slate-500 font-mono text-[10px] uppercase">
+                      <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Campeonato</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap bg-slate-50">Período</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Etapas</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Inscritos</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Arrecadação</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap bg-slate-50">Ranking</th>
+                      <th className="py-2.5 px-3 text-center whitespace-nowrap sticky right-0 bg-slate-50 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">Ação</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -14648,7 +14648,7 @@ export default function AdminPanel({
                               />
                             </label>
                           </td>
-                          <td className="py-3 px-2 text-center">
+                          <td className="py-2.5 px-3 text-center sticky right-0 bg-white/95 backdrop-blur-xs z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
                           <div className="flex justify-center items-center gap-2">
                             <button
                               type="button"
@@ -14859,34 +14859,34 @@ export default function AdminPanel({
                     return <p className="text-xs text-slate-400">Nenhuma etapa encontrada para "{stageListSearchQuery}".</p>;
                   }
                   return (
-                  <div className="overflow-x-auto">
+                  <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px] border border-slate-200 rounded-xl">
                     <table className="w-full text-left text-xs border-collapse">
-                      <thead>
-                        <tr className="border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
-                          <th className="py-2 px-2">Campeonato</th>
-                          <th className="py-2 px-2">Título</th>
-                          <th className="py-2 px-2">Início</th>
-                          <th className="py-2 px-2">Encerramento</th>
-                          <th className="py-2 px-2 text-center">Homologar</th>
-                          <th className="py-2 px-2 text-center">Aberto</th>
-                          <th className="py-2 px-2 text-center">Certificados</th>
-                          <th className="py-2 px-2 text-center">Fator</th>
-                          <th className="py-2 px-2 text-center">Ranking</th>
-                          <th className="py-2 px-2 text-right">Ação</th>
+                      <thead className="sticky top-0 z-20 bg-slate-50 border-b border-slate-200 shadow-2xs">
+                        <tr className="text-slate-500 font-mono text-[10px] uppercase">
+                          <th className="py-2.5 px-2.5 whitespace-nowrap bg-slate-50">Campeonato</th>
+                          <th className="py-2.5 px-2.5 whitespace-nowrap bg-slate-50">Título</th>
+                          <th className="py-2.5 px-2.5 whitespace-nowrap bg-slate-50">Início</th>
+                          <th className="py-2.5 px-2.5 whitespace-nowrap bg-slate-50">Encerramento</th>
+                          <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-slate-50">Homologar</th>
+                          <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-slate-50">Aberto</th>
+                          <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-slate-50">Certificados</th>
+                          <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-slate-50">Fator</th>
+                          <th className="py-2.5 px-2.5 text-center whitespace-nowrap bg-slate-50">Ranking</th>
+                          <th className="py-2.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-slate-50 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">Ação</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 text-slate-700">
                         {filteredStages.map(s => (
                           <tr key={s.id} className="hover:bg-slate-50/50">
-                            <td className="py-2 px-2 font-semibold">{championships.find(c => c.id === s.championshipId)?.title || s.championshipId}</td>
-                            <td className="py-2 px-2">{s.title}</td>
-                            <td className="py-2 px-2 font-mono">{new Date(s.date).toLocaleDateString('pt-BR')}</td>
-                            <td className="py-2 px-2 font-mono">{s.endDate ? new Date(s.endDate).toLocaleDateString('pt-BR') : '-'}</td>
-                            <td className="py-2 px-2 text-center">{s.homologarResultado === 'sim' ? 'Sim' : 'Não'}</td>
-                            <td className="py-2 px-2 text-center">{s.abertoParaResultados === 'sim' ? 'Sim' : 'Não'}</td>
-                            <td className="py-2 px-2 text-center">{s.gerarCertificados === 'sim' ? 'Sim' : 'Não'}</td>
-                            <td className="py-2 px-2 text-center font-mono">{s.fatorMultiplicacaoResultados ?? 1}</td>
-                            <td className="py-2 px-2 text-center">
+                            <td className="py-2.5 px-2.5 font-semibold">{championships.find(c => c.id === s.championshipId)?.title || s.championshipId}</td>
+                            <td className="py-2.5 px-2.5">{s.title}</td>
+                            <td className="py-2.5 px-2.5 font-mono">{new Date(s.date).toLocaleDateString('pt-BR')}</td>
+                            <td className="py-2.5 px-2.5 font-mono">{s.endDate ? new Date(s.endDate).toLocaleDateString('pt-BR') : '-'}</td>
+                            <td className="py-2.5 px-2.5 text-center">{s.homologarResultado === 'sim' ? 'Sim' : 'Não'}</td>
+                            <td className="py-2.5 px-2.5 text-center">{s.abertoParaResultados === 'sim' ? 'Sim' : 'Não'}</td>
+                            <td className="py-2.5 px-2.5 text-center">{s.gerarCertificados === 'sim' ? 'Sim' : 'Não'}</td>
+                            <td className="py-2.5 px-2.5 text-center font-mono">{s.fatorMultiplicacaoResultados ?? 1}</td>
+                            <td className="py-2.5 px-2.5 text-center">
                               <label className="inline-flex items-center justify-center cursor-pointer" title="Exibir no card de ranking em destaque do feed">
                                 <input
                                   type="checkbox"
@@ -14902,7 +14902,7 @@ export default function AdminPanel({
                                 />
                               </label>
                             </td>
-                            <td className="py-2 px-2 text-right whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white/95 backdrop-blur-xs z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)]">
                               <button onClick={() => startEditingStage(s)} className="text-blue-600 hover:text-blue-800 font-bold text-[10px] mr-3">Editar</button>
                               <button onClick={() => handleDeleteStage(s.id)} className="text-red-500 hover:text-red-700 font-bold text-[10px]">Excluir</button>
                             </td>

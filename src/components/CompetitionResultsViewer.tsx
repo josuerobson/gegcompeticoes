@@ -894,18 +894,18 @@ export function CompetitionResultsViewer({
             Nenhum resultado homologado para {stageTitle.toLowerCase()} nesta modalidade ainda.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px] border border-slate-200 rounded-xl">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
-                  <th className="py-3 px-2 text-center w-12">Pos</th>
-                  <th className="py-3 px-2">Atleta</th>
-                  <th className="py-3 px-2 text-center">Clube</th>
+              <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 shadow-2xs">
+                <tr className="text-slate-500 font-mono text-[10px] uppercase">
+                  <th className="py-3 px-2 text-center w-12 bg-slate-50">Pos</th>
+                  <th className="py-3 px-2 bg-slate-50">Atleta</th>
+                  <th className="py-3 px-2 text-center bg-slate-50">Clube</th>
                   {targetStages.map(stg => (
-                    <th key={stg.id} className="py-3 px-2 text-center font-mono">{stg.title || `${stg.stageNum}ª ET`}</th>
+                    <th key={stg.id} className="py-3 px-2 text-center font-mono bg-slate-50">{stg.title || `${stg.stageNum}ª ET`}</th>
                   ))}
-                  <th className="py-3 px-2 text-right font-bold text-slate-800">Resultado Acumulado</th>
-                  <th className="py-3 px-2 text-center w-24">Desempates</th>
+                  <th className="py-3 px-2 text-right font-bold text-slate-800 bg-slate-50">Resultado Acumulado</th>
+                  <th className="py-3 px-2 text-center w-24 bg-slate-50">Desempates</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -1250,21 +1250,21 @@ export function CompetitionResultsViewer({
             : 'Nenhum resultado homologado para este campeonato, etapa e modalidade ainda.'}
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[300px] border border-slate-200 rounded-xl">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
-                <th className="py-3 px-2 text-center w-12">Pos</th>
-                <th className="py-3 px-2">Atleta</th>
-                <th className="py-3 px-2 text-center">Clube</th>
+            <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 shadow-2xs">
+              <tr className="text-slate-500 font-mono text-[10px] uppercase">
+                <th className="py-3 px-2 text-center w-12 bg-slate-50">Pos</th>
+                <th className="py-3 px-2 bg-slate-50">Atleta</th>
+                <th className="py-3 px-2 text-center bg-slate-50">Clube</th>
                 {currentMod?.evaluationType !== 'pontuacao' && (
-                  <th className="py-3 px-2 text-right">Tempo</th>
+                  <th className="py-3 px-2 text-right bg-slate-50">Tempo</th>
                 )}
-                <th className="py-3 px-2 text-right">Pontos</th>
+                <th className="py-3 px-2 text-right bg-slate-50">Pontos</th>
                 {currentMod?.evaluationType === 'pontuacao_tempo' && (
-                  <th className="py-3 px-2 text-right">Fator</th>
+                  <th className="py-3 px-2 text-right bg-slate-50">Fator</th>
                 )}
-                <th className="py-3 px-2 text-center w-24">Desempates</th>
+                <th className="py-3 px-2 text-center w-24 bg-slate-50">Desempates</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
