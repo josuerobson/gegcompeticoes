@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `perf(pdf): reduzir taxa de compressao JPEG para 0.78 para atender limite de 5MB da Policia Federal` |
-| Data/hora | 2026-11-30T16:28:00-03:00 |
+| Mensagem | `fix(posts): suporte a userId em /api/posts, busca dedicada de fotos no perfil e paginacao no feed` |
+| Data/hora | 2026-11-30T19:05:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,18 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Resolução do Sumiço de Posts com Fotos no Perfil do Atleta e Paginação do Feed (`server.ts`, `MemberProfile.tsx`, `FeedView.tsx`, `App.tsx`)**:
+  - **Problema**: Clientes relataram que posts com fotos estavam desaparecendo do perfil (ex: atleta Gilson tinha dezenas de fotos cadastradas no histórico e na tela de perfil só apareciam 2 fotos).
+  - **Causa Raiz**:
+    1. No commit `51dcfec`, o `App.tsx` passou a limitar o carregamento inicial de posts para 12 itens (`fetch('/api/posts?limit=12')`) a fim de acelerar o login e boot inicial.
+    2. O componente `MemberProfile.tsx` não buscava as fotos do atleta no servidor; ele filtrava o array global recebido via props (`posts.filter(p => p.userId === selectedUser.id)`). Como `posts` continha apenas os 12 posts mais recentes de *toda a plataforma*, o perfil só exibia os posts que estavam por acaso entre os 12 mais recentes globais. Conforme outros atletas postavam, as fotos antigas do Gilson eram empurradas para fora dos 12 e sumiam visualmente da tela.
+    3. A rota `/api/posts` do backend não aceitava o parâmetro `userId` para filtrar posts de um atleta específico.
+  - **Solução Implementada**:
+    1. **Backend (`server.ts`)**: A rota `GET /api/posts` agora suporta `userId` (`req.query.userId`), filtrando por `p.user_id = $userId` e mantendo as regras de privacidade (`is_private`) e isolamento por tenant quando aplicável.
+    2. **Frontend (`MemberProfile.tsx`)**: Criado hook com `fetchUserPosts` que busca todas as postagens do atleta diretamente no PostgreSQL (`/api/posts?userId=${selectedUser.id}&limit=100`). O estado local atualiza instantaneamente em curtidas, comentários, exclusões e novas postagens, com feedback de loading e preservação de 100% do histórico do atleta.
+    3. **Feed Geral (`FeedView.tsx`, `App.tsx`)**: O login e boot inicial permanecem instantâneos com 12 posts, mas agora o `FeedView` e o `App.tsx` possuem paginação contínua e rolagem infinita (`handleLoadMorePosts`), carregando páginas adicionais (`page=2`, `page=3`...) dinamicamente conforme o usuário rola o feed até o final.
+  - **O que NÃO fazer no futuro**: Nunca filtrar coleções históricas de uma entidade (como posts/fotos do perfil) em cima de um array global clampado por limitador de feed sem uma rota dedicada com filtro por `userId`.
 
 - **Otimização de Compressão de Imagens JPEG na Geração de PDFs (`src/utils/pdfDownloader.ts`)**:
   - **Problema**: A declaração de habitualidade de atletas com grande volume de atividades (ex: Gilson com 158 habitualidades em 23 páginas) gerava arquivos PDF de 7,8 MB, ultrapassando o limite estrito de 5 MB imposto pela Polícia Federal / Sinarm.

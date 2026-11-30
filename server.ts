@@ -3776,13 +3776,38 @@ app.post('/api/users/:id/follow', requireAuth, async (req, res) => {
 // 3. Instagram Social Feed (Posts, Likes, Comments)
 app.get('/api/posts', async (req, res) => {
   try {
+    const targetUserId = (req.query.userId as string)?.trim() || null;
     const page = parseInt(req.query.page as string) || 1;
-    const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
+    const limit = Math.min(parseInt(req.query.limit as string) || (targetUserId ? 100 : 50), 200);
     const offset = (page - 1) * limit;
     // A private post (homologação privada) is only visible to its own author when logged in
     const currentUserId = (req as any).user?.id || null;
     const tenant = (req as any).tenant as Club;
     const visibleClubIds = await getVisibleClubIds(tenant);
+
+    const conditions: string[] = [
+      '(COALESCE(p.is_private, FALSE) = FALSE OR p.user_id = $1)'
+    ];
+    const params: any[] = [currentUserId];
+
+    if (targetUserId) {
+      params.push(targetUserId);
+      conditions.push(`p.user_id = $${params.length}`);
+      if (targetUserId !== currentUserId) {
+        params.push(visibleClubIds);
+        conditions.push(`pu.club_id = ANY($${params.length})`);
+      }
+    } else {
+      params.push(visibleClubIds);
+      conditions.push(`pu.club_id = ANY($${params.length})`);
+    }
+
+    params.push(limit);
+    const limitIdx = params.length;
+    params.push(offset);
+    const offsetIdx = params.length;
+
+    const whereClause = conditions.join(' AND ');
 
     const postsRes = await pool.query(
       `SELECT p.*,
@@ -3808,14 +3833,13 @@ app.get('/api/posts', async (req, res) => {
           ) AS comments
         FROM comments cm GROUP BY cm.post_id
       ) c ON c.post_id = p.id
-      WHERE (COALESCE(p.is_private, FALSE) = FALSE OR p.user_id = $3)
-        AND pu.club_id = ANY($4)
+      WHERE ${whereClause}
       ORDER BY p.created_at DESC
-      LIMIT $1 OFFSET $2`,
-      [limit, offset, currentUserId, visibleClubIds]
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      params
     );
     const posts = postsRes.rows.map(mapPost);
-    res.json({ posts, page, limit });
+    res.json({ posts, page, limit, hasMore: posts.length === limit });
   } catch (err) {
     console.error('Fetch posts database error:', err);
     res.status(500).json({ error: 'Erro ao buscar publicações.' });

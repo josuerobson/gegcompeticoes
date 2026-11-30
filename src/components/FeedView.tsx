@@ -33,6 +33,9 @@ interface FeedProps {
   onToggleFollow: (userId: string) => Promise<void>;
   defaultImage?: string;
   onViewProfile: (username: string) => void;
+  onLoadMorePosts?: () => Promise<void>;
+  hasMorePosts?: boolean;
+  isLoadingMorePosts?: boolean;
 }
 
 function PinchZoomImage({
@@ -698,7 +701,10 @@ export default function FeedView({
   onEditPost,
   onToggleFollow,
   defaultImage,
-  onViewProfile
+  onViewProfile,
+  onLoadMorePosts,
+  hasMorePosts = false,
+  isLoadingMorePosts = false
 }: FeedProps) {
   // New post state
   const [isPostingOpen, setIsPostingOpen] = useState(false);
@@ -874,7 +880,7 @@ export default function FeedView({
     setVisibleCount(3);
   }, [posts.length]);
 
-  // Infinite Scroll Observer: auto-load 3 more posts as user scrolls near bottom
+  // Infinite Scroll Observer: auto-load 3 more posts as user scrolls near bottom, or fetch more from server
   useEffect(() => {
     const target = observerTarget.current;
     if (!target) return;
@@ -882,7 +888,11 @@ export default function FeedView({
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) {
-          setVisibleCount(prev => Math.min(prev + 3, displayPosts.length));
+          if (visibleCount < displayPosts.length) {
+            setVisibleCount(prev => Math.min(prev + 3, displayPosts.length));
+          } else if (hasMorePosts && onLoadMorePosts && !isLoadingMorePosts) {
+            onLoadMorePosts();
+          }
         }
       },
       { threshold: 0.1, rootMargin: '250px' }
@@ -890,7 +900,7 @@ export default function FeedView({
 
     observer.observe(target);
     return () => observer.disconnect();
-  }, [displayPosts.length, visibleCount]);
+  }, [displayPosts.length, visibleCount, hasMorePosts, onLoadMorePosts, isLoadingMorePosts]);
 
   // Track views for visible posts (register 1 view per post per session)
   const trackedPostViewsRef = useRef<Set<string>>(new Set());
@@ -1980,15 +1990,26 @@ export default function FeedView({
           )}
 
           {/* Infinite Scroll Sentinel & Load More Indicator */}
-          {visibleCount < displayPosts.length && (
+          {(visibleCount < displayPosts.length || hasMorePosts) && (
             <div ref={observerTarget} className="py-8 flex flex-col items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => setVisibleCount(prev => Math.min(prev + 3, displayPosts.length))}
-                className="bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-300 px-6 py-2.5 rounded-full text-xs font-semibold shadow-xs flex items-center gap-2 transition cursor-pointer"
+                onClick={() => {
+                  if (visibleCount < displayPosts.length) {
+                    setVisibleCount(prev => Math.min(prev + 3, displayPosts.length));
+                  } else if (hasMorePosts && onLoadMorePosts) {
+                    onLoadMorePosts();
+                  }
+                }}
+                disabled={isLoadingMorePosts}
+                className="bg-white border border-slate-200 text-slate-700 hover:text-blue-600 hover:border-blue-300 px-6 py-2.5 rounded-full text-xs font-semibold shadow-xs flex items-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
-                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-                Carregar mais publicações ({displayPosts.length - visibleCount} restantes)
+                <Loader2 className={`w-4 h-4 animate-spin text-blue-600 ${isLoadingMorePosts ? 'opacity-100' : 'opacity-70'}`} />
+                {isLoadingMorePosts
+                  ? 'Carregando mais publicações...'
+                  : visibleCount < displayPosts.length
+                    ? `Carregar mais publicações (${displayPosts.length - visibleCount} restantes)`
+                    : 'Buscar publicações anteriores'}
               </button>
             </div>
           )}

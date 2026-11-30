@@ -210,6 +210,9 @@ export default function App() {
   };
   const [users, setUsers] = useState<User[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [feedPage, setFeedPage] = useState(1);
+  const [hasMoreFeedPosts, setHasMoreFeedPosts] = useState(true);
+  const [isLoadingMorePosts, setIsLoadingMorePosts] = useState(false);
   const [championships, setChampionships] = useState<Championship[]>([]);
   const [multiChampionships, setMultiChampionships] = useState<MultiChampionship[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
@@ -1300,6 +1303,33 @@ export default function App() {
     // likes/comentários (não há join nessa query), então substituir o post
     // inteiro apagaria esses dados da tela até o próximo sync.
     setPosts(prev => prev.map(p => (p.id === postId ? { ...p, content } : p)));
+  };
+
+  const handleLoadMorePosts = async () => {
+    if (isLoadingMorePosts || !hasMoreFeedPosts) return;
+    setIsLoadingMorePosts(true);
+    try {
+      const nextPage = feedPage + 1;
+      const res = await fetch(`/api/posts?page=${nextPage}&limit=12`, { headers: buildAuthHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.posts) && data.posts.length > 0) {
+          setPosts(prev => {
+            const existingIds = new Set(prev.map(p => p.id));
+            const newUnique = data.posts.filter((p: Post) => !existingIds.has(p.id));
+            return [...prev, ...newUnique];
+          });
+          setFeedPage(nextPage);
+          setHasMoreFeedPosts(data.hasMore ?? (data.posts.length === 12));
+        } else {
+          setHasMoreFeedPosts(false);
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao carregar mais publicações do feed:', err);
+    } finally {
+      setIsLoadingMorePosts(false);
+    }
   };
 
   const handleToggleFollow = async (userId: string) => {
@@ -2706,6 +2736,9 @@ export default function App() {
               onToggleFollow={handleToggleFollow}
               defaultImage={settings.default_image}
               onViewProfile={handleViewProfile}
+              onLoadMorePosts={handleLoadMorePosts}
+              hasMorePosts={hasMoreFeedPosts}
+              isLoadingMorePosts={isLoadingMorePosts}
             />
           )}
 

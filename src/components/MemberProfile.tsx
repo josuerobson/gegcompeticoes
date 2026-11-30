@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { User, Post, Registration, StageScore, Championship, Modality, Club, Stage, Weapon, TrainingSession, WeaponLookupOption, AmmoAthleteBalance, ClubCheckin } from '../types';
+import { User, Post, Comment, Registration, StageScore, Championship, Modality, Club, Stage, Weapon, TrainingSession, WeaponLookupOption, AmmoAthleteBalance, ClubCheckin } from '../types';
 import { CompetitionResultsViewer } from './CompetitionResultsViewer';
 import { ClubCertificatesViewer } from './ClubCertificatesViewer';
 import { QRCodeView } from './QRCodeView';
@@ -326,6 +326,20 @@ export default function MemberProfile({
   const handleSendComment = (postId: string) => {
     const content = commentInputs[postId];
     if (content && content.trim() && onCommentPost) {
+      if (currentUser) {
+        const tempComment: Comment = {
+          id: `comm_${Date.now()}`,
+          userId: currentUser.id,
+          username: currentUser.username,
+          userAvatar: currentUser.avatarUrl,
+          content: content.trim(),
+          createdAt: new Date().toISOString()
+        };
+        setUserDedicatedPosts(prev => prev ? prev.map(p => {
+          if (p.id !== postId) return p;
+          return { ...p, comments: [...p.comments, tempComment] };
+        }) : prev);
+      }
       onCommentPost(postId, content.trim());
       setCommentInputs(prev => ({ ...prev, [postId]: '' }));
     }
@@ -1494,13 +1508,60 @@ export default function MemberProfile({
   const [profilePostContent, setProfilePostContent] = useState('');
   const [profilePostImages, setProfilePostImages] = useState<string[]>([]);
   const [isPostingProfilePost, setIsPostingProfilePost] = useState(false);
+  const [userDedicatedPosts, setUserDedicatedPosts] = useState<Post[] | null>(null);
+  const [loadingUserPosts, setLoadingUserPosts] = useState(false);
+
+  // Busca dedicada de todas as publicações do atleta diretamente no PostgreSQL
+  const fetchUserPosts = useCallback(async () => {
+    if (!selectedUser?.id) return;
+    setLoadingUserPosts(true);
+    try {
+      const authHeaders = currentUser ? { 'x-user-id': currentUser.id } : {};
+      const res = await fetch(`/api/posts?userId=${encodeURIComponent(selectedUser.id)}&limit=100`, { headers: authHeaders });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.posts)) {
+          setUserDedicatedPosts(data.posts);
+        }
+      }
+    } catch (err) {
+      console.error('Erro ao carregar publicações do atleta:', err);
+    } finally {
+      setLoadingUserPosts(false);
+    }
+  }, [selectedUser?.id, currentUser?.id]);
+
+  useEffect(() => {
+    setUserDedicatedPosts(null);
+    fetchUserPosts();
+  }, [selectedUser.id, fetchUserPosts]);
+
+  const handleLikePostInternal = (postId: string) => {
+    if (currentUser) {
+      setUserDedicatedPosts(prev => prev ? prev.map(p => {
+        if (p.id !== postId) return p;
+        const isLiked = p.likes.includes(currentUser.id);
+        return {
+          ...p,
+          likes: isLiked ? p.likes.filter(id => id !== currentUser.id) : [...p.likes, currentUser.id]
+        };
+      }) : prev);
+    }
+    if (onLikePost) onLikePost(postId);
+  };
+
+  const handleDeletePostInternal = (postId: string) => {
+    setUserDedicatedPosts(prev => prev ? prev.filter(p => p.id !== postId) : prev);
+    if (onDeletePost) onDeletePost(postId);
+  };
 
   // Personal photo gallery of the logged-in user
   const myUserPhotos = React.useMemo(() => {
     if (!currentUser) return [];
     const urls: string[] = [];
+    const sourcePosts = (selectedUser?.id === currentUser.id && userDedicatedPosts) ? userDedicatedPosts : posts;
 
-    posts.forEach(p => {
+    sourcePosts.forEach(p => {
       if (p.userId === currentUser.id || p.username === currentUser.username) {
         const pImgs = p.imageUrls && p.imageUrls.length > 0
           ? p.imageUrls
@@ -1515,7 +1576,7 @@ export default function MemberProfile({
     });
 
     return urls;
-  }, [posts, currentUser]);
+  }, [posts, userDedicatedPosts, currentUser, selectedUser?.id]);
 
   const handleCreateProfilePost = async () => {
     if (!profilePostContent.trim() && profilePostImages.length === 0) return;
@@ -1529,6 +1590,7 @@ export default function MemberProfile({
       );
       setProfilePostContent('');
       setProfilePostImages([]);
+      await fetchUserPosts();
     } catch (err) {
       console.error(err);
     } finally {
@@ -1540,8 +1602,8 @@ export default function MemberProfile({
   // Vencimento da anuidade é a única referência de situação do atleta.
   const annuitySituation = annuityStatus(selectedUser.signatureExpiry);
 
-  // Filter posts created by this selected user
-  const userPosts = posts.filter(p => p.userId === selectedUser.id);
+  // Filter posts created by this selected user (prioritiza busca dedicada do atleta)
+  const userPosts = userDedicatedPosts ?? posts.filter(p => p.userId === selectedUser.id);
   const userTargetPosts = userPosts.filter(p => !!p.targetScore);
   const userScores = stageScores.filter(s => s.userId === selectedUser.id);
   const approvedRegs = registrations.filter(r => r.userId === selectedUser.id && r.paymentStatus === 'approved');
@@ -3034,7 +3096,12 @@ export default function MemberProfile({
 
               {/* User Posts Stream (Rendered as regular Feed Posts) */}
               <div className="space-y-6 max-w-2xl mx-auto">
-                {userPosts.length === 0 ? (
+                {loadingUserPosts && !userDedicatedPosts ? (
+                  <div className="py-16 text-center text-slate-400 bg-white rounded-2xl smooth-shadow border border-slate-100 flex flex-col items-center justify-center gap-3">
+                    <Loader2 className="w-7 h-7 text-blue-600 animate-spin" />
+                    <p className="font-medium text-xs text-slate-500">Carregando fotos publicadas...</p>
+                  </div>
+                ) : userPosts.length === 0 ? (
                   <div className="py-16 text-center text-slate-400 bg-white rounded-2xl smooth-shadow border border-slate-100">
                     <Grid className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                     <p className="font-medium text-sm text-slate-600">Nenhuma publicação efetuada ainda.</p>
@@ -3114,7 +3181,7 @@ export default function MemberProfile({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   if (window.confirm('Tem certeza que deseja excluir esta publicação?')) {
-                                    onDeletePost(post.id);
+                                    handleDeletePostInternal(post.id);
                                   }
                                 }}
                                 className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
@@ -3298,7 +3365,7 @@ export default function MemberProfile({
                           <div className="flex items-center justify-between border-t border-slate-50 pt-3 text-slate-600">
                             <div className="flex items-center gap-5">
                               <button
-                                onClick={() => onLikePost && onLikePost(post.id)}
+                                onClick={() => handleLikePostInternal(post.id)}
                                 className="flex items-center gap-1.5 group transition duration-150 cursor-pointer select-none"
                                 title={isLiked ? 'Descurtir publicação' : 'Curtir publicação'}
                               >

@@ -38,6 +38,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-11-30)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Resolução do Sumiço de Posts com Fotos no Perfil do Atleta e Paginação do Feed (`server.ts`, `MemberProfile.tsx`, `FeedView.tsx`, `App.tsx`)**:
+  - `GET /api/posts` agora suporta `userId` (`req.query.userId`), retornando as postagens específicas do atleta consultado no PostgreSQL.
+  - `MemberProfile.tsx` busca todas as postagens do atleta diretamente (`/api/posts?userId=${selectedUser.id}&limit=100`), garantindo que 100% das fotos e posts do histórico sejam exibidos na aba "Fotos Publicadas", sem depender dos 12 posts clampados do feed global.
+  - `FeedView.tsx` e `App.tsx` receberam paginação e rolagem infinita contínua via `handleLoadMorePosts` (`/api/posts?page=...&limit=12`), mantendo o login/boot inicial instantâneo enquanto permite navegar por todo o histórico de publicações.
 - **Otimização de Compressão de Imagens JPEG na Geração de PDFs (`src/utils/pdfDownloader.ts`)**:
   - Redução da qualidade de compressão JPEG de 0.95 para 0.78 (78%) na conversão de páginas em canvas para PDF.
   - Reduz o peso de documentos longos (como declarações de habitualidade com dezenas de páginas) em mais de 70%, mantendo os arquivos abaixo do limite de 5 MB exigido pela Polícia Federal (Sinarm) e Exército Brasileiro (SisGCorp) sem perda visual de qualidade. Suporte opcional ao parâmetro `imageQuality` em `PdfDownloadOptions`.
