@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat: tabelas sem rolagem de pagina, checkout do clube com treino, alerta laranja GT 30 dias e checkin retroativo` |
-| Data/hora | 2026-11-30T19:38:00-03:00 |
+| Mensagem | `fix(checkins): selecao direta do atleta em 1 clique e restricao exclusiva ao proprio clube` |
+| Data/hora | 2026-11-30T20:06:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Seleção Direta do Atleta em 1 Clique e Restrição ao Próprio Clube no Check-in Retroativo (`CheckinsManager.tsx`)**:
+  - **Problema**: O modal de check-in manual retroativo exigia selecionar o atleta duas vezes (digitar no input de busca e depois abrir o `<select>`), além de exibir um `<select>` com todos os clubes da plataforma, quando o clube deve ter acesso restrito apenas aos seus próprios atletas e ao seu próprio estande.
+  - **Solução Implementada**:
+    1. Removido o `<select>` de atletas. O campo de pesquisa agora lista instantaneamente os atletas do clube abaixo do input com destaque para nome, CPF e CR, permitindo selecionar com **1 único clique**. Uma vez selecionado, exibe um card com os dados do atleta e o botão "Trocar Atleta".
+    2. A lista de atletas foi restrita exclusivamente aos atletas filiados ao próprio clube logado (`allClubAthletes`).
+    3. Removido o `<select>` de clubes; o estande/clube agora é exibido de forma fixa e informativa (`🏛️ [Nome do Clube]`).
+  - **O que NÃO fazer no futuro**: Nunca utilizar campo de busca de texto combinado com `<select>` nativo empilhado para seleção de entidades, pois gera fricção de duplo clique para o usuário.
 
 - **Tabelas Contidas na Viewport, Checkout com Treino, Alerta de GT 30 Dias e Check-in Retroativo (`CheckinsManager.tsx`, `AdminPanel.tsx`, `CompetitionResultsViewer.tsx`, `MemberProfile.tsx`, `server.ts`, `dateUtils.ts`)**:
   - **1) Ajuste de Tabelas com Rolagem Contida e Ações Fixas**:

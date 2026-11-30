@@ -563,11 +563,25 @@ export default function CheckinsManager({
     return weapons.filter(w => isWeaponLinkedToAthlete(w, checkoutAthleteUser || { id: checkoutTarget.userId }));
   }, [checkoutTarget, checkoutAthleteUser, weapons]);
 
+  const currentClubId = useMemo(() => {
+    return activeClub?.id || currentUser?.clubId || (clubs[0]?.id || 'club_aranas');
+  }, [activeClub, currentUser, clubs]);
+
+  // Atletas restritos estritamente ao clube atual
+  const allClubAthletes = useMemo(() => {
+    return users.filter(u => {
+      if (currentClubId === 'club_aranas') {
+        return u.clubId === 'club_aranas' || !u.clubId;
+      }
+      return u.clubId === currentClubId;
+    }).sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
+  }, [users, currentClubId]);
+
   // User/Weapon derivations for retroactive modal
   const retroAthleteUser = useMemo(() => {
     if (!retroSelectedAthleteId) return null;
-    return users.find(u => u.id === retroSelectedAthleteId) || null;
-  }, [retroSelectedAthleteId, users]);
+    return allClubAthletes.find(u => u.id === retroSelectedAthleteId) || users.find(u => u.id === retroSelectedAthleteId) || null;
+  }, [retroSelectedAthleteId, allClubAthletes, users]);
 
   const retroAthleteWeapons = useMemo(() => {
     if (!retroSelectedAthleteId) return [];
@@ -580,16 +594,19 @@ export default function CheckinsManager({
 
   const filteredRetroAthletes = useMemo(() => {
     if (!retroAthleteSearch.trim()) {
-      return users.slice(0, 20);
+      return allClubAthletes.slice(0, 30);
     }
-    const q = normalizeSearchText(retroAthleteSearch);
-    return users.filter(u => {
-      const name = normalizeSearchText(u.fullName || (u as any).name);
-      const cpf = (u.cpf || '').replace(/\D/g, '');
-      const cr = normalizeSearchText(u.crNumber);
-      return name.includes(q) || cpf.includes(q.replace(/\D/g, '')) || cr.includes(q);
-    }).slice(0, 25);
-  }, [users, retroAthleteSearch]);
+    const qClean = normalizeSearchText(retroAthleteSearch.trim());
+    const qDigits = retroAthleteSearch.replace(/\D/g, '');
+
+    return allClubAthletes.filter(u => {
+      const nameMatch = normalizeSearchText(u.fullName).includes(qClean);
+      const crMatch = normalizeSearchText(u.crNumber).includes(qClean);
+      const crDigitsMatch = qDigits.length >= 3 && (u.crNumber || '').replace(/\D/g, '').includes(qDigits);
+      const cpfDigitsMatch = qDigits.length >= 2 && (u.cpf || '').replace(/\D/g, '').includes(qDigits);
+      return nameMatch || crMatch || crDigitsMatch || cpfDigitsMatch;
+    }).slice(0, 30);
+  }, [allClubAthletes, retroAthleteSearch]);
 
   // Submit manual checkout
   const handleConfirmCheckout = async () => {
@@ -678,7 +695,7 @@ export default function CheckinsManager({
 
     setRetroAthleteSearch('');
     setRetroSelectedAthleteId('');
-    setRetroClubId(activeClub?.id || selectedClubId || (clubs[0]?.id || ''));
+    setRetroClubId(currentClubId);
     setRetroCheckinAt(toLocalDatetimeInput(yesterdayIn));
     setRetroCheckoutAt(toLocalDatetimeInput(yesterdayOut));
     setRetroNotes('Check-in manual retroativo registrado pela administração.');
@@ -713,7 +730,7 @@ export default function CheckinsManager({
     try {
       const payload: any = {
         userId: retroSelectedAthleteId,
-        clubId: retroClubId || activeClub?.id || clubs[0]?.id,
+        clubId: currentClubId,
         checkinAt: new Date(retroCheckinAt).toISOString(),
         checkoutAt: retroCheckoutAt ? new Date(retroCheckoutAt).toISOString() : undefined,
         notes: retroNotes,
@@ -1562,56 +1579,109 @@ export default function CheckinsManager({
                 Permite ao clube cadastrar presenças ocorridas em datas passadas para fins de auditoria, histórico e habitualidade do atleta.
               </div>
 
-              {/* Seleção do Atleta */}
+              {/* Seleção do Atleta (Seleção direta em 1 clique) */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Atirador Desportivo *
+                  Atirador Desportivo do Clube *
                 </label>
-                <div className="space-y-1.5">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="text"
-                      placeholder="Filtrar por nome, CPF ou CR do atleta..."
-                      value={retroAthleteSearch}
-                      onChange={(e) => setRetroAthleteSearch(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition"
-                    />
+
+                {retroSelectedAthleteId && retroAthleteUser ? (
+                  <div className="bg-blue-50/80 border border-blue-200 rounded-xl p-3 flex items-center justify-between shadow-2xs">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs shrink-0">
+                        <User className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold text-xs text-blue-950 truncate">
+                          {retroAthleteUser.fullName}
+                        </p>
+                        <p className="text-[10px] text-blue-700 font-mono">
+                          CPF: {retroAthleteUser.cpf || '—'} {retroAthleteUser.crNumber ? `• CR: ${retroAthleteUser.crNumber}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRetroSelectedAthleteId('');
+                        setRetroAthleteSearch('');
+                        setRetroWeaponId('');
+                        setRetroWeaponName('');
+                        setRetroWeaponCaliber('');
+                      }}
+                      className="text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-white border border-blue-200 hover:bg-blue-100/50 px-2.5 py-1.5 rounded-lg transition cursor-pointer shrink-0 ml-2 shadow-2xs"
+                    >
+                      Trocar Atleta
+                    </button>
                   </div>
-                  <select
-                    value={retroSelectedAthleteId}
-                    onChange={(e) => {
-                      setRetroSelectedAthleteId(e.target.value);
-                      setRetroWeaponId('');
-                      setRetroWeaponName('');
-                      setRetroWeaponCaliber('');
-                    }}
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-blue-500 outline-none transition"
-                  >
-                    <option value="">Selecione o atleta...</option>
-                    {filteredRetroAthletes.map((u) => (
-                      <option key={u.id} value={u.id}>
-                        {u.fullName || (u as any).name} — CPF: {u.cpf || '—'} {u.crNumber ? `• CR: ${u.crNumber}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 absolute left-3 top-3 text-slate-400 pointer-events-none" />
+                      <input
+                        type="text"
+                        autoFocus
+                        placeholder="Pesquisar por nome, CPF ou CR do atleta..."
+                        value={retroAthleteSearch}
+                        onChange={(e) => setRetroAthleteSearch(e.target.value)}
+                        className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-8 py-2 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 outline-none transition shadow-2xs"
+                      />
+                      {retroAthleteSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setRetroAthleteSearch('')}
+                          className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Lista com clique único direto para selecionar */}
+                    <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 bg-white border border-slate-200 rounded-xl shadow-xs">
+                      {filteredRetroAthletes.length === 0 ? (
+                        <div className="p-3 text-center text-xs text-slate-400">
+                          Nenhum atleta do clube encontrado para &quot;{retroAthleteSearch}&quot;.
+                        </div>
+                      ) : (
+                        filteredRetroAthletes.map((u) => (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => {
+                              setRetroSelectedAthleteId(u.id);
+                              setRetroAthleteSearch('');
+                              setRetroWeaponId('');
+                              setRetroWeaponName('');
+                              setRetroWeaponCaliber('');
+                            }}
+                            className="w-full text-left p-2.5 hover:bg-blue-50/80 transition flex items-center justify-between cursor-pointer group"
+                          >
+                            <div className="min-w-0 pr-2">
+                              <span className="font-bold text-xs text-slate-900 group-hover:text-blue-700 block truncate">
+                                {u.fullName}
+                              </span>
+                              <span className="text-[10px] text-slate-500 font-mono block">
+                                CPF: {u.cpf || '—'} {u.crNumber ? `• CR: ${u.crNumber}` : ''}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-bold px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 group-hover:bg-blue-600 group-hover:text-white transition shrink-0">
+                              Selecionar
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* Seleção de Clube / Estande */}
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Estande / Clube de Tiro *
-                </label>
-                <select
-                  value={retroClubId}
-                  onChange={(e) => setRetroClubId(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition"
-                >
-                  {clubs.map(c => (
-                    <option key={c.id} value={c.id}>{c.name || c.fantasyName}</option>
-                  ))}
-                </select>
+              {/* Estande / Clube de Tiro (Fixo do próprio clube, sem select) */}
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
+                <span className="text-slate-500 font-semibold">Estande / Clube:</span>
+                <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                  🏛️ {activeClub?.name || activeClub?.fantasyName || 'Clube de Tiro'}
+                </span>
               </div>
 
               {/* Datas de Entrada e Saída */}

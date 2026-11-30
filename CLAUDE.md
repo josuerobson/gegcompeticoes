@@ -38,6 +38,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-11-30)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Seleção Direta em 1 Clique e Restrição ao Próprio Clube no Check-in Retroativo (`CheckinsManager.tsx`)**:
+  - No modal de Check-in Manual Retroativo, o campo de busca de atletas lista os atletas em tempo real logo abaixo do input, permitindo selecionar o atleta diretamente com 1 clique.
+  - A listagem de atletas é estritamente restrita aos filiados do próprio clube logado.
+  - O seletor de clubes foi removido da tela, sendo fixado automaticamente no clube correspondente.
 - **Ajustes de Tabelas sem Rolagem de Página, Checkout com Treino, Alerta de GT 30 Dias e Check-in Retroativo (`CheckinsManager.tsx`, `AdminPanel.tsx`, `CompetitionResultsViewer.tsx`, `MemberProfile.tsx`, `server.ts`, `dateUtils.ts`)**:
   - **Tabelas Contidas na Viewport**: As tabelas de Check-ins, Treinamentos, Campeonatos/Etapas e Resultados de Competições agora possuem `max-h-[calc(100vh-280px)]` e `overflow-y-auto`, com cabeçalho fixo (`sticky top-0`) e coluna de Ações fixa à direita (`sticky right-0`), mantendo a barra de rolagem horizontal sempre acessível sem precisar descer a página até o rodapé.
   - **Checkout do Clube com Registro de Treino**: O modal de saída manual no `CheckinsManager.tsx` agora permite ao clube registrar o treinamento realizado pelo atleta (arma própria ou do clube, calibre, disparos própria/clube, tipo de munição, modalidade e pontuação).
