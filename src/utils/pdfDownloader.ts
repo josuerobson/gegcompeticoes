@@ -3,6 +3,7 @@ export interface PdfDownloadOptions {
   orientation?: 'portrait' | 'landscape';
   margin?: number | [number, number, number, number];
   scale?: number;
+  imageQuality?: number;
   onProgress?: (current: number, total: number) => void;
 }
 
@@ -268,6 +269,7 @@ export async function downloadMultiSectionPdfFromHtml(
       if (!canvas || canvas.width === 0 || canvas.height === 0) continue;
 
       const imgTotalHeightMm = (canvas.height * printableWidthMm) / canvas.width;
+      const imageQuality = typeof options.imageQuality === 'number' ? options.imageQuality : 0.78;
 
       if (imgTotalHeightMm <= printableHeightMm) {
         if (!isFirstPage) {
@@ -276,7 +278,7 @@ export async function downloadMultiSectionPdfFromHtml(
         isFirstPage = false;
 
         pdf.addImage(
-          canvas.toDataURL('image/jpeg', 0.95),
+          canvas.toDataURL('image/jpeg', imageQuality),
           'JPEG',
           mLeft,
           mTop,
@@ -316,7 +318,7 @@ export async function downloadMultiSectionPdfFromHtml(
             isFirstPage = false;
 
             pdf.addImage(
-              sliceCanvas.toDataURL('image/jpeg', 0.95),
+              sliceCanvas.toDataURL('image/jpeg', imageQuality),
               'JPEG',
               mLeft,
               mTop,

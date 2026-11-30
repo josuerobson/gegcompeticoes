@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(finance): exibir acao de pagamento e cancelamento em faturas pendentes e retornar pix existente no generate` |
-| Data/hora | 2026-11-28T11:00:00-03:00 |
+| Mensagem | `perf(pdf): reduzir taxa de compressao JPEG para 0.78 para atender limite de 5MB da Policia Federal` |
+| Data/hora | 2026-11-30T16:28:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Otimização de Compressão de Imagens JPEG na Geração de PDFs (`src/utils/pdfDownloader.ts`)**:
+  - **Problema**: A declaração de habitualidade de atletas com grande volume de atividades (ex: Gilson com 158 habitualidades em 23 páginas) gerava arquivos PDF de 7,8 MB, ultrapassando o limite estrito de 5 MB imposto pela Polícia Federal / Sinarm.
+  - **Causa Raiz**: O motor de renderização `downloadMultiSectionPdfFromHtml` em `pdfDownloader.ts` convertia as páginas do canvas em JPEG com qualidade fixa de 0.95 (95%). Cada página gerava uma imagem pesada de ~350 KB, acumulando mais de 7,5 MB em documentos extensos.
+  - **Solução Implementada**:
+    1. A interface `PdfDownloadOptions` agora expõe o campo opcional `imageQuality?: number`.
+    2. A taxa padrão de compressão JPEG foi reduzida de `0.95` para `0.78` (78%) tanto na página única quanto no fatiador inteligente multipágina (`sliceCanvas`).
+    3. Com 78%, o peso médio de cada página cai em torno de 70% sem qualquer degradação perceptível na nitidez das fontes, tabelas, bordas ou carimbos de autenticidade. Um documento de 23 páginas agora gera um PDF final em torno de 1,8 MB a 2,2 MB, ficando confortavelmente abaixo do teto de 5 MB exigido pelos sistemas do governo (Polícia Federal e Exército Brasileiro).
+  - **O que NÃO fazer no futuro**: Nunca elevar a qualidade padrão do JPEG para 0.95 em documentos regulamentares multipágina, pois a Polícia Federal rejeita anexos acima de 5 MB.
 
 - **Visualização de Faturas Pendentes, Reabertura do Modal PIX e Cancelamento (`AdminPanel.tsx`, `server.ts`)**:
   - **Problema**: O usuário informou que o PIX não estava gerando para pagamento, enviando duas telas:

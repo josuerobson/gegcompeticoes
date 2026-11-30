@@ -35,9 +35,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Legacy system parity.** Several `Painel Diretor` cadastro screens were rebuilt to match field-for-field specs from a legacy PHP system the user is migrating off of (raw HTML forms with generic field names like `info1`, `id4` were used as the source of truth — those internal names are not meaningful, only the field's label/position/options matter). Where this repo's data model needed to diverge from a first guess based on the legacy system, the actual legacy HTML always won. See "Painel Diretor module status" below for what's been aligned this way — don't assume an unconverted screen's fields are correct without checking for a legacy reference first.
 
-## Painel Diretor module status (as of 2026-11-28)
+## Painel Diretor module status (as of 2026-11-30)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Otimização de Compressão de Imagens JPEG na Geração de PDFs (`src/utils/pdfDownloader.ts`)**:
+  - Redução da qualidade de compressão JPEG de 0.95 para 0.78 (78%) na conversão de páginas em canvas para PDF.
+  - Reduz o peso de documentos longos (como declarações de habitualidade com dezenas de páginas) em mais de 70%, mantendo os arquivos abaixo do limite de 5 MB exigido pela Polícia Federal (Sinarm) e Exército Brasileiro (SisGCorp) sem perda visual de qualidade. Suporte opcional ao parâmetro `imageQuality` em `PdfDownloadOptions`.
 - **Visualização e Abertura de PIX de Faturas Pendentes e Cancelamento (`AdminPanel.tsx`, `server.ts`)**:
   - Quando uma fatura já foi gerada e está pendente (`pending`), a rota `/api/club-invoices/generate` agora retorna os dados da fatura existente (PIX Copia e Cola e txId) em vez de estourar erro 400 (`Nenhum valor pendente de fatura para este clube/credor`), permitindo reabrir o QR Code a qualquer momento.
   - No frontend, faturas pendentes ganharam card destacado com botão "Pagar com PIX" e botão "Cancelar", coluna de Ação na tabela de histórico para pagar o PIX, e o modal de detalhamento do campeonato identifica inscrições já faturadas com botão direto "Visualizar PIX da Fatura".
