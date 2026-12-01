@@ -38,6 +38,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-12-01)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Rótulo de Faturamento "Devido à G&G Competições" em Gerenciamento Clube > Financeiro (`AdminPanel.tsx`)**:
+  - Os cards de fatura pendente, cobranças prontas para faturamento, modal de detalhamento por campeonato e coluna `Credor` do histórico em `Gerenciamento Clube > Financeiro` passaram a exibir `"Devido à G&G Competições"` / `"G&G Competições"` para o franqueador principal (`club_aranas`), preservando a razão social oficial do clube em documentos regulatórios.
 - **Gerar Nova Senha e Formulário Completo Recolhível em Gerenciamento Clube > Cadastrar Membros (`AdminPanel.tsx`, `App.tsx`, `server.ts`)**:
   - Adicionado o botão `Nova senha` (ícone `KeyRound`, mesmo padrão de `Gerenciamento Plataforma > Novo Atleta`) em cada linha da listagem `Membros do Clube` e no topo da tela de edição do membro, reutilizando o modal global `Nova senha de acesso`.
   - Backend `POST /api/admin/athletes/:id/reset-password` atualizado de `requireFranchiseAdmin` para `requireAdmin`, mantendo o escopo de rede para `master_admin`/franquia e liberando para `club_admin` exclusivamente para membros (`role === 'member'`) vinculados ao seu próprio clube (HTTP 403 para membros de outros clubes ou contas administrativas).

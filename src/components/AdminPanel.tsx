@@ -11352,6 +11352,14 @@ export default function AdminPanel({
         const detailPendingOwedTotal = detailPendingOwed.reduce((sum, r) => sum + (r.clubOwedAmount || 0), 0);
         const detailCreditorClubId = detailChampionship?.clubId;
         const detailCreditorClubName = detailCreditorClubId ? (clubs.find(c => c.id === detailCreditorClubId)?.name || detailCreditorClubId) : '';
+        const isFranchisorGG = (clubId?: string | null, clubName?: string | null) =>
+          clubId === 'club_aranas' || /aran[aã]s/i.test(clubName || '');
+        const formatCreditorDisplayName = (clubId?: string | null, clubName?: string | null) =>
+          isFranchisorGG(clubId, clubName) ? 'G&G Competições' : (clubName || clubId || '');
+        const formatDevidoCreditor = (clubId?: string | null, clubName?: string | null) =>
+          isFranchisorGG(clubId, clubName)
+            ? 'Devido à G&G Competições'
+            : `Devido a ${clubName || clubId || ''}`;
 
         return (
           <>
@@ -11396,7 +11404,7 @@ export default function AdminPanel({
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-200 text-amber-900">
                           Fatura Pendente
                         </span>
-                        <p className="text-[11px] text-amber-800 font-semibold">Devido a {inv.creditorClubName}</p>
+                        <p className="text-[11px] text-amber-800 font-semibold">{formatDevidoCreditor(inv.creditorClubId, inv.creditorClubName)}</p>
                       </div>
                       <p className="text-xl font-extrabold text-amber-950 font-mono mt-1">R$ {inv.totalAmount.toFixed(2)}</p>
                       <p className="text-[10px] text-slate-500 mt-0.5">Gerada em {new Date(inv.createdAt).toLocaleString()} · Aguardando pagamento via PIX</p>
@@ -11436,7 +11444,7 @@ export default function AdminPanel({
                       return (
                         <div key={key} className="bg-purple-50 border border-purple-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div>
-                            <p className="text-[11px] text-purple-700 font-semibold">Devido a {entry.creditorClubName} — {entry.count} inscrição(ões)</p>
+                            <p className="text-[11px] text-purple-700 font-semibold">{formatDevidoCreditor(entry.creditorClubId, entry.creditorClubName)} — {entry.count} inscrição(ões)</p>
                             <p className="text-lg font-extrabold text-purple-900 font-mono">R$ {entry.totalOwed.toFixed(2)}</p>
                           </div>
                           <button
@@ -11469,7 +11477,7 @@ export default function AdminPanel({
                         {invoiceHistory.slice(0, 5).map(inv => (
                           <tr key={inv.id}>
                             <td className="py-2 font-mono">{new Date(inv.createdAt).toLocaleDateString()}</td>
-                            <td className="py-2">{inv.creditorClubName}</td>
+                            <td className="py-2">{formatCreditorDisplayName(inv.creditorClubId, inv.creditorClubName)}</td>
                             <td className="py-2">
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${inv.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                                 {inv.status === 'approved' ? 'Paga' : 'Pendente'}
@@ -11585,7 +11593,7 @@ export default function AdminPanel({
                           <p className="text-[11px] text-purple-700 font-semibold">
                             {matchingPendingInvoice
                               ? `Fatura já gerada — ${detailPendingOwed.length} inscrição(ões) aguardando pagamento`
-                              : `Devido a ${detailCreditorClubName} — ${detailPendingOwed.length} inscrição(ões) deste campeonato`}
+                              : `${formatDevidoCreditor(detailCreditorClubId, detailCreditorClubName)} — ${detailPendingOwed.length} inscrição(ões) deste campeonato`}
                           </p>
                           <p className="text-lg font-extrabold text-purple-900 font-mono">
                             R$ {(matchingPendingInvoice ? matchingPendingInvoice.totalAmount : detailPendingOwedTotal).toFixed(2)}

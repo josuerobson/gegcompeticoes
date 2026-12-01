@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(members): adicionar gerar nova senha e formulario completo recolhivel em Cadastrar Membros` |
-| Data/hora | 2026-12-01T10:36:00-03:00 |
+| Mensagem | `fix(financeiro): exibir "Devido à G&G Competições" em Gerenciamento Clube > Financeiro` |
+| Data/hora | 2026-12-01T12:21:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,11 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Exibição de "Devido à G&G Competições" em Gerenciamento Clube > Financeiro (`AdminPanel.tsx`)**:
+  - **Solicitação do Usuário**: Em `Painel Diretor > Gerenciamento Clube > Financeiro`, alterar o texto onde exibia `"Devido a Clube de Tiro e Caça Aranãs"` para `"Devido à G&G Competições"`.
+  - **Solução Implementada**: Adicionados helpers locais (`isFranchisorGG`, `formatCreditorDisplayName`, `formatDevidoCreditor`) no `case 'financeiro'` em `src/components/AdminPanel.tsx`, substituindo a exibição do credor franqueador (`club_aranas` / `Aranãs`) por `"Devido à G&G Competições"` nos cards de faturas pendentes, valores prontos para gerar fatura e modal de detalhamento por campeonato, além de `"G&G Competições"` na coluna `Credor` da tabela de histórico de faturas (preservando o nome dinâmico caso outro tenant/franqueador isolado seja credor).
+  - **O que NÃO fazer no futuro**: Não alterar a razão social oficial `clubs.name` (`Clube de Tiro e Caça Aranãs`) no banco de dados para fins comerciais de cobrança, pois ela é exigida nos documentos regulatórios de habitualidade/filiação para o Exército (SFPC) e Polícia Federal.
 
 - **Gerar Nova Senha e Formulário Completo Recolhível em Gerenciamento Clube > Cadastrar Membros (`AdminPanel.tsx`, `App.tsx`, `server.ts`)**:
   - **Solicitação do Usuário**:
