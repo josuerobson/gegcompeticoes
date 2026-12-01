@@ -1972,6 +1972,10 @@ export async function initDB() {
           `UPDATE ranking_highlight_comments SET username = $1 WHERE user_id = 'user_legacy_5765'`,
           [targetUsername]
         );
+        await client.query(
+          `UPDATE stage_scores SET shooter_name = $1 WHERE user_id = 'user_legacy_5765'`,
+          [targetFullName]
+        );
 
         // Remove o registro antigo (agora sem nenhuma referência apontando para ele)
         await client.query(`DELETE FROM users WHERE id = 'user_legacy_5775'`);
@@ -1983,6 +1987,19 @@ export async function initDB() {
         console.error('[migration] Erro ao migrar user_legacy_5775 -> user_legacy_5765:', migrErr);
         throw migrErr;
       }
+    }
+
+    // Backfill idempotente: garante que stage_scores.shooter_name do atleta
+    // user_legacy_5765 reflita o nome correto (em produção a migração anterior já
+    // havia convertido 5775 -> 5765 antes de sincronizar esta coluna desnormalizada).
+    const sync5765ScoresRes = await client.query(
+      `UPDATE stage_scores
+          SET shooter_name = 'GLAUCIO JOSEPH BRASILEIRO DOS SANTOS'
+        WHERE user_id = 'user_legacy_5765'
+          AND shooter_name IS DISTINCT FROM 'GLAUCIO JOSEPH BRASILEIRO DOS SANTOS'`
+    );
+    if ((sync5765ScoresRes.rowCount ?? 0) > 0) {
+      console.log(`[migration] Sincronizado shooter_name em ${sync5765ScoresRes.rowCount} pontuações de user_legacy_5765.`);
     }
 
     console.log('Database seed check complete.');

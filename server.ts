@@ -5844,14 +5844,16 @@ app.get('/api/scores', async (req, res) => {
     const visibleClubIds = await getVisibleClubIds(tenant);
     const scoresRes = activeOnly
       ? await pool.query(
-          `SELECT ss.* FROM stage_scores ss
+          `SELECT ss.*, COALESCE(u.full_name, ss.shooter_name) AS shooter_name FROM stage_scores ss
            JOIN championships c ON c.id = ss.championship_id
+           LEFT JOIN users u ON u.id = ss.user_id
            WHERE c.status != 'archived' AND c.club_id = ANY($1)`,
           [visibleClubIds]
         )
       : await pool.query(
-          `SELECT ss.* FROM stage_scores ss
+          `SELECT ss.*, COALESCE(u.full_name, ss.shooter_name) AS shooter_name FROM stage_scores ss
            JOIN championships c ON c.id = ss.championship_id
+           LEFT JOIN users u ON u.id = ss.user_id
            WHERE c.club_id = ANY($1)`,
           [visibleClubIds]
         );
@@ -6177,7 +6179,7 @@ app.get('/api/rankings', async (req, res) => {
     const visibleClubIds = await getVisibleClubIds(tenant);
     // JOIN direto em vez de 1 SELECT por linha de stage_scores (era um N+1 que
     // chegava a levar +15s / milhares de round-trips em campeonatos grandes).
-    let query = `SELECT ss.*, u.username as u_username, u.avatar_url as u_avatar_url FROM stage_scores ss
+    let query = `SELECT ss.*, COALESCE(u.full_name, ss.shooter_name) AS shooter_name, u.username as u_username, u.avatar_url as u_avatar_url FROM stage_scores ss
       JOIN championships c ON c.id = ss.championship_id
       LEFT JOIN users u ON u.id = ss.user_id
       WHERE c.club_id = ANY($1)`;
@@ -6277,7 +6279,7 @@ app.get('/api/feed/ranking-highlights', async (req, res) => {
 
       for (const modalityName of modalityNames) {
         const scoresRes = await pool.query(
-          `SELECT ss.user_id, ss.shooter_name, ss.stage_num, ss.score, u.username, u.avatar_url
+          `SELECT ss.user_id, COALESCE(u.full_name, ss.shooter_name) AS shooter_name, ss.stage_num, ss.score, u.username, u.avatar_url
            FROM stage_scores ss
            JOIN users u ON u.id = ss.user_id
            WHERE ss.championship_id = $1 AND ss.modality = $2`,
@@ -6337,7 +6339,7 @@ app.get('/api/feed/ranking-highlights', async (req, res) => {
       for (const modRow of modalitiesInStageRes.rows) {
         const modalityName = modRow.modality;
         const scoresRes = await pool.query(
-          `SELECT ss.user_id, ss.shooter_name, ss.score, u.username, u.avatar_url
+          `SELECT ss.user_id, COALESCE(u.full_name, ss.shooter_name) AS shooter_name, ss.score, u.username, u.avatar_url
            FROM stage_scores ss
            JOIN users u ON u.id = ss.user_id
            WHERE ss.championship_id = $1 AND ss.stage_num = $2 AND ss.modality = $3`,

@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(checkins): unifica tela de checkout do clube com CheckoutActivityModal do atleta` |
-| Data/hora | 2026-12-01T08:26:00-03:00 |
+| Mensagem | `fix(results): sincroniza shooter_name do atleta 5765 e prioriza users.full_name em scores/rankings` |
+| Data/hora | 2026-12-01T10:18:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,13 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Sincronização de `stage_scores.shooter_name` e Priorização de `users.full_name` em Resultados/Rankings (`src/db.ts`, `server.ts`)**:
+  - **Problema**: Após a migração `user_legacy_5775 → user_legacy_5765`, todas as 45 inscrições (30 de 2025 + 15 de 2026) constavam vinculadas corretamente a `user_legacy_5765`, mas a coluna desnormalizada `stage_scores.shooter_name` ainda guardava o nome antigo invertido (`Joseph Brasileiro dos Santos Glaucio`), exibido nos endpoints `/api/scores`, `/api/rankings` e `/api/feed/ranking-highlights`.
+  - **Solução Implementada**:
+    1. Em `src/db.ts`, adicionado backfill idempotente que atualiza `stage_scores.shooter_name = 'GLAUCIO JOSEPH BRASILEIRO DOS SANTOS'` para as 45 pontuações de `user_legacy_5765` (e incluído também na migração principal).
+    2. Em `server.ts`, as consultas de `GET /api/scores`, `GET /api/rankings` e `GET /api/feed/ranking-highlights` passaram a resolver o nome via `COALESCE(u.full_name, ss.shooter_name) AS shooter_name` (com `LEFT JOIN`/`JOIN users`), garantindo que qualquer correção cadastral no nome de um atleta reflita imediatamente em todas as telas de resultados e rankings.
+  - **O que NÃO fazer no futuro**: Não exibir `stage_scores.shooter_name` cru sem `COALESCE(u.full_name, ss.shooter_name)` em endpoints de resultados ou rankings, para evitar nomes desatualizados quando o cadastro do atleta é corrigido.
 
 - **Unificação do Checkout Manual do Clube com a Tela de Checkout do Atleta (`CheckoutActivityModal.tsx`, `CheckinsManager.tsx`, `AdminPanel.tsx`, `server.ts`)**:
   - **Problema**: A implementação anterior de checkout manual em `CheckinsManager.tsx` usava um modal simplificado próprio (1 tela com checkbox e `<select>`), diferente do `CheckoutActivityModal.tsx` usado pelo atleta — faltavam múltiplos treinamentos na mesma visita, vínculo/desvínculo de competições, busca remota de armas por Série/SIGMA completo e `ClaimWeaponModal`, além de validar campos de treino somente após já encerrar o check-in no banco.
