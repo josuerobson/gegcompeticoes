@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(checkins): selecao direta do atleta em 1 clique e restricao exclusiva ao proprio clube` |
-| Data/hora | 2026-11-30T20:06:00-03:00 |
+| Mensagem | `fix(db): corrige atleta legado duplicado migrando user_legacy_5775 para user_legacy_5765` |
+| Data/hora | 2026-11-30T23:33:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Correção de Atleta Duplicado no Legado — Migração `user_legacy_5775` → `user_legacy_5765` (`src/db.ts`)**:
+  - **Problema**: No banco MySQL legado (`clubedetiro_multi.multicadastro`), o atleta Glaucio Joseph Brasileiro dos Santos (CPF `10141015659`, clube `3827` — CCT Chumbo Grosso Ltda) possuía cadastro duplicado: ID `5765` (correto, com 45 inscrições em `inscricao_modalidades`, RG `05504193449`, CR `000.760.544-70`, UF `GO`) e ID `5775` (duplicado com nome invertido ` Joseph Brasileiro dos Santos Glaucio`, UF incorreta `MG` e 0 inscrições). Na importação histórica, o registro criado no PostgreSQL foi `user_legacy_5775`, recebendo todas as 45 inscrições/pontuações e anuidade do atleta.
+  - **Solução Implementada**: Adicionada migração corretiva transacional e 100% idempotente em `initDB()` (`src/db.ts`), condicionada a `EXISTS(user_legacy_5775) AND NOT EXISTS(user_legacy_5765)`. Dentro de uma transação única (`BEGIN ... COMMIT`), a rotina:
+    1. Libera temporariamente as constraints `UNIQUE` (`email`, `username`, `legacy_id`) na linha `user_legacy_5775`;
+    2. Clona a linha para `user_legacy_5765` (`legacy_id = 5765`), preservando estado operacional (`password_hash`, `avatar_url`, documentos, assinatura, anuidade, role) e aplicando os dados cadastrais corretos do legado `5765` (nome completo, RG, emissor, data de emissão, CR, validade, endereço, complemento, cidade, UF `GO`, telefones e filiação);
+    3. Propaga a referência `'user_legacy_5775' → 'user_legacy_5765'` em todas as 30 colunas filhas (FKs e colunas sem FK como `weapons.owner_id` e `registrations.registered_by_user_id`), além de atualizar `subject_name`/`username` desnormalizados em `annuity_charges`, `annuity_payments`, `posts`, `comments` e `ranking_highlight_comments`;
+    4. Remove a linha obsoleta `user_legacy_5775`.
+  - **O que NÃO fazer no futuro**: Nunca tentar alterar `users.id` diretamente com `UPDATE users SET id = ...` porque todas as FKs para `users(id)` usam `ON UPDATE NO ACTION`. Sempre usar o padrão clone → propagar referências → deletar dentro de transação explícita, preservando `password_hash` e anexos/estado operacional da produção.
 
 - **Seleção Direta do Atleta em 1 Clique e Restrição ao Próprio Clube no Check-in Retroativo (`CheckinsManager.tsx`)**:
   - **Problema**: O modal de check-in manual retroativo exigia selecionar o atleta duas vezes (digitar no input de busca e depois abrir o `<select>`), além de exibir um `<select>` com todos os clubes da plataforma, quando o clube deve ter acesso restrito apenas aos seus próprios atletas e ao seu próprio estande.

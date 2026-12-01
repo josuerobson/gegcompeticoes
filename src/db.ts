@@ -1851,6 +1851,140 @@ export async function initDB() {
       CREATE INDEX IF NOT EXISTS idx_club_checkins_status ON club_checkins(status);
     `);
 
+    // Migração corretiva única e idempotente (2026-11-30):
+    // No sistema legado (multicadastro), o atleta Glaucio Joseph Brasileiro dos Santos
+    // (CPF 10141015659) possuía cadastro duplicado: ID 5765 (correto, com 45 inscrições)
+    // e ID 5775 (duplicado incorreto com nome invertido e UF 'MG', 0 inscrições).
+    // A importação original criou o usuário como user_legacy_5775 e vinculou as 45
+    // inscrições a ele. Esta migração converte user_legacy_5775 -> user_legacy_5765,
+    // propaga todas as referências e corrige os dados cadastrais preservando credenciais,
+    // foto, documentos e histórico operacional.
+    const legacy5775Res = await client.query(`SELECT * FROM users WHERE id = 'user_legacy_5775'`);
+    const legacy5765Res = await client.query(`SELECT 1 FROM users WHERE id = 'user_legacy_5765'`);
+    if (legacy5775Res.rows.length > 0 && legacy5765Res.rows.length === 0) {
+      const oldUser = legacy5775Res.rows[0];
+      await client.query('BEGIN');
+      try {
+        const unameCheck = await client.query(
+          `SELECT 1 FROM users WHERE username = 'glaucio_joseph_brasileiro_dos_santos' AND id != 'user_legacy_5775'`
+        );
+        const targetUsername = unameCheck.rows.length === 0
+          ? 'glaucio_joseph_brasileiro_dos_santos'
+          : 'glaucio_joseph_brasileiro_dos_santos_5765';
+        const targetEmail = oldUser.email || 'glaucio_jb@hotmail.com';
+        const targetFullName = 'GLAUCIO JOSEPH BRASILEIRO DOS SANTOS';
+
+        // Libera constraints UNIQUE (email, username, legacy_id) antes de clonar
+        await client.query(
+          `UPDATE users
+              SET email = '__tmp_migr_5775@legado.local',
+                  username = '__tmp_migr_5775',
+                  legacy_id = NULL
+            WHERE id = 'user_legacy_5775'`
+        );
+
+        // Cria user_legacy_5765 preservando estado operacional (senha, avatar, docs, assinatura)
+        // e aplicando os dados cadastrais corretos do legado 5765
+        await client.query(
+          `INSERT INTO users (
+             id, email, username, full_name, avatar_url, bio, cr_number,
+             is_club_member, member_since, role, has_paid_signature, signature_expiry,
+             club_id, is_profile_complete, cpf, rg, phone, password_hash,
+             birth_date, sex, rg_issuer, rg_issue_date, father_name, mother_name,
+             cr_validity, military_region, nationality, cep, address, address_number,
+             complement, neighborhood, city, state, doc_rg_cnh_key, doc_cr_key,
+             doc_declaracao_key, guia_transito_expiry, annuity_plan_id, legacy_id,
+             cell_phone, affiliation_type, book_number, is_active, is_blocked,
+             annuity_tx_id, annuity_pix_copia_e_cola, is_cac, club_affiliation_date
+           )
+           SELECT
+             'user_legacy_5765', $1, $2, $3, avatar_url, bio, '000.760.544-70',
+             is_club_member, member_since, role, has_paid_signature, signature_expiry,
+             club_id, is_profile_complete, '10141015659', '05504193449', '(64) 984354482', password_hash,
+             '1994-01-31', 'masculino', 'DETRAN/GO', '2017-05-03', 'ADEMARIO ANTONIO DOS SANTOS FILHO', 'GEANE BRASILEIRO DE SOUZA',
+             '2026-07-21', military_region, 'BRASILEIRO', '75860-000', 'RUA 08', '00',
+             'QD20 LT10 S/N', 'ONICIO RESENDE', 'Quirinópolis', 'GO', doc_rg_cnh_key, doc_cr_key,
+             doc_declaracao_key, guia_transito_expiry, annuity_plan_id, 5765,
+             '64-984354482', affiliation_type, book_number, is_active, is_blocked,
+             annuity_tx_id, annuity_pix_copia_e_cola, is_cac, club_affiliation_date
+           FROM users
+           WHERE id = 'user_legacy_5775'`,
+          [targetEmail, targetUsername, targetFullName]
+        );
+
+        // Propaga todas as referências (FKs e colunas sem FK) de user_legacy_5775 -> user_legacy_5765
+        const refUpdates: Array<[string, string]> = [
+          ['ammo_allocations', 'athlete_id'],
+          ['ammo_athlete_allocations', 'user_id'],
+          ['ammo_athlete_balances', 'user_id'],
+          ['ammo_athlete_stock', 'athlete_id'],
+          ['annuity_charges', 'user_id'],
+          ['annuity_charges', 'created_by'],
+          ['annuity_charges', 'paid_by'],
+          ['annuity_payments', 'user_id'],
+          ['club_checkins', 'user_id'],
+          ['club_checkins', 'checkout_by_user_id'],
+          ['club_checkins', 'validated_by_user_id'],
+          ['club_invoices', 'created_by_user_id'],
+          ['comments', 'user_id'],
+          ['follows', 'follower_id'],
+          ['follows', 'following_id'],
+          ['idsc_registrations', 'user_id'],
+          ['idsc_registrations', 'registered_by_user_id'],
+          ['idsc_results', 'recorded_by_user_id'],
+          ['legacy_multi_discounts', 'created_by_user_id'],
+          ['likes', 'user_id'],
+          ['posts', 'user_id'],
+          ['ranking_highlight_comments', 'user_id'],
+          ['ranking_highlight_likes', 'user_id'],
+          ['registrations', 'user_id'],
+          ['registrations', 'registered_by_user_id'],
+          ['stage_scores', 'user_id'],
+          ['trainings', 'user_id'],
+          ['trainings', 'validated_by_user_id'],
+          ['weapon_concessions', 'athlete_id'],
+          ['weapons', 'owner_id'],
+        ];
+        for (const [tbl, col] of refUpdates) {
+          await client.query(
+            `UPDATE ${tbl} SET ${col} = 'user_legacy_5765' WHERE ${col} = 'user_legacy_5775'`
+          );
+        }
+
+        // Atualiza nome/username desnormalizados nas tabelas financeiras e sociais
+        await client.query(
+          `UPDATE annuity_charges SET subject_name = $1 WHERE user_id = 'user_legacy_5765'`,
+          [targetFullName]
+        );
+        await client.query(
+          `UPDATE annuity_payments SET subject_name = $1 WHERE user_id = 'user_legacy_5765'`,
+          [targetFullName]
+        );
+        await client.query(
+          `UPDATE posts SET username = $1 WHERE user_id = 'user_legacy_5765'`,
+          [targetUsername]
+        );
+        await client.query(
+          `UPDATE comments SET username = $1 WHERE user_id = 'user_legacy_5765'`,
+          [targetUsername]
+        );
+        await client.query(
+          `UPDATE ranking_highlight_comments SET username = $1 WHERE user_id = 'user_legacy_5765'`,
+          [targetUsername]
+        );
+
+        // Remove o registro antigo (agora sem nenhuma referência apontando para ele)
+        await client.query(`DELETE FROM users WHERE id = 'user_legacy_5775'`);
+
+        await client.query('COMMIT');
+        console.log('[migration] Atleta user_legacy_5775 migrado para user_legacy_5765 (GLAUCIO JOSEPH BRASILEIRO DOS SANTOS).');
+      } catch (migrErr) {
+        await client.query('ROLLBACK');
+        console.error('[migration] Erro ao migrar user_legacy_5775 -> user_legacy_5765:', migrErr);
+        throw migrErr;
+      }
+    }
+
     console.log('Database seed check complete.');
 
     try {
