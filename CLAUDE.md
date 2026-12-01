@@ -35,9 +35,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Legacy system parity.** Several `Painel Diretor` cadastro screens were rebuilt to match field-for-field specs from a legacy PHP system the user is migrating off of (raw HTML forms with generic field names like `info1`, `id4` were used as the source of truth — those internal names are not meaningful, only the field's label/position/options matter). Where this repo's data model needed to diverge from a first guess based on the legacy system, the actual legacy HTML always won. See "Painel Diretor module status" below for what's been aligned this way — don't assume an unconverted screen's fields are correct without checking for a legacy reference first.
 
-## Painel Diretor module status (as of 2026-11-30)
+## Painel Diretor module status (as of 2026-12-01)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Checkout do Clube Unificado com o Checkout do Atleta (`CheckoutActivityModal.tsx`, `CheckinsManager.tsx`, `AdminPanel.tsx`, `server.ts`)**:
+  - `CheckinsManager.tsx` passou a reutilizar diretamente o componente `CheckoutActivityModal.tsx` em modo gestor (`managerMode={true}`), garantindo 100% de paridade visual e funcional entre o check-out feito pelo atleta e a baixa manual feita pelo clube (mesmo fluxo de 3 etapas, registro de múltiplos treinamentos, vínculo/desvínculo de competições, busca inteligente de armas por Série/SIGMA completo e `ClaimWeaponModal`, acrescido apenas do campo de data/hora de saída e observação do gestor).
+  - `GET /api/registrations/unlinked-checkin` agora aceita `?userId=` para perfis administrativos (com validação de vínculo ao clube ou check-in no estande), e `POST /api/trainings` permite que `club_admin` registre treinos para atletas que realizaram check-in no seu estande.
 - **Seleção Direta em 1 Clique e Restrição ao Próprio Clube no Check-in Retroativo (`CheckinsManager.tsx`)**:
   - No modal de Check-in Manual Retroativo, o campo de busca de atletas lista os atletas em tempo real logo abaixo do input, permitindo selecionar o atleta diretamente com 1 clique.
   - A listagem de atletas é estritamente restrita aos filiados do próprio clube logado.

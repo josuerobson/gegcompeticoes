@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(db): corrige atleta legado duplicado migrando user_legacy_5775 para user_legacy_5765` |
-| Data/hora | 2026-11-30T23:33:00-03:00 |
+| Mensagem | `feat(checkins): unifica tela de checkout do clube com CheckoutActivityModal do atleta` |
+| Data/hora | 2026-12-01T08:26:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Unificação do Checkout Manual do Clube com a Tela de Checkout do Atleta (`CheckoutActivityModal.tsx`, `CheckinsManager.tsx`, `AdminPanel.tsx`, `server.ts`)**:
+  - **Problema**: A implementação anterior de checkout manual em `CheckinsManager.tsx` usava um modal simplificado próprio (1 tela com checkbox e `<select>`), diferente do `CheckoutActivityModal.tsx` usado pelo atleta — faltavam múltiplos treinamentos na mesma visita, vínculo/desvínculo de competições, busca remota de armas por Série/SIGMA completo e `ClaimWeaponModal`, além de validar campos de treino somente após já encerrar o check-in no banco.
+  - **Solução Implementada**:
+    1. `CheckoutActivityModal.tsx` passou a aceitar `managerMode?: boolean` e `targetAthlete?: User | null`. Em modo gestor, mantém exatamente o mesmo layout, cabeçalho, cronômetro (calculado com base na data/hora de saída informada), fluxo de 3 etapas (`activities` → `add_training` → `competition`), múltiplos treinamentos, vínculo/desvínculo de competições e busca inteligente de armas + `ClaimWeaponModal` operando em nome do atleta (`effectiveAthlete`), exibindo apenas os campos extras necessários para baixa manual (`Data e Hora da Saída *` e `Observação do Gestor`).
+    2. `CheckinsManager.tsx` removeu o modal duplicado e passou a renderizar diretamente `<CheckoutActivityModal managerMode={true} ... />`, repassando também `onWeaponClaimed` a partir de `AdminPanel.tsx`.
+    3. Em `server.ts`, `GET /api/registrations/unlinked-checkin` passou a aceitar `?userId=` para perfis administrativos (validando pertencimento ao clube ou presença no estande para `club_admin`) e `POST /api/trainings` passou a permitir que `club_admin` registre treinos para atletas com check-in ativo no seu clube (incluindo atletas legados sem `club_id` no `club_aranas`).
+  - **O que NÃO fazer no futuro**: Nunca duplicar a tela de checkout entre atleta e clube; manter sempre `CheckoutActivityModal.tsx` como fonte única de verdade controlada por `managerMode`.
 
 - **Correção de Atleta Duplicado no Legado — Migração `user_legacy_5775` → `user_legacy_5765` (`src/db.ts`)**:
   - **Problema**: No banco MySQL legado (`clubedetiro_multi.multicadastro`), o atleta Glaucio Joseph Brasileiro dos Santos (CPF `10141015659`, clube `3827` — CCT Chumbo Grosso Ltda) possuía cadastro duplicado: ID `5765` (correto, com 45 inscrições em `inscricao_modalidades`, RG `05504193449`, CR `000.760.544-70`, UF `GO`) e ID `5775` (duplicado com nome invertido ` Joseph Brasileiro dos Santos Glaucio`, UF incorreta `MG` e 0 inscrições). Na importação histórica, o registro criado no PostgreSQL foi `user_legacy_5775`, recebendo todas as 45 inscrições/pontuações e anuidade do atleta.

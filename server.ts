@@ -8370,9 +8370,20 @@ app.post('/api/trainings', requireAuth, async (req, res) => {
   }
   const targetUser = userRes.rows[0];
 
-  // Regra de segurança: Clube só pode cadastrar para os atletas vinculados a ele
+  // Regra de segurança: Clube só pode cadastrar para os atletas vinculados a ele ou com check-in no seu estande
   if (currentUser.role === 'club_admin') {
-    if (!currentUser.clubId || targetUser.club_id !== currentUser.clubId) {
+    let allowedByCheckin = false;
+    if (checkinId && currentUser.clubId) {
+      const chkCheck = await pool.query('SELECT club_id FROM club_checkins WHERE id = $1', [checkinId]);
+      if (chkCheck.rows.length > 0 && chkCheck.rows[0].club_id === currentUser.clubId) {
+        allowedByCheckin = true;
+      }
+    }
+    const belongsToClub = Boolean(
+      currentUser.clubId &&
+      (targetUser.club_id === currentUser.clubId || (currentUser.clubId === 'club_aranas' && !targetUser.club_id))
+    );
+    if (!belongsToClub && !allowedByCheckin) {
       return res.status(403).json({ error: 'Você só pode registrar treinamentos para atletas vinculados ao seu clube.' });
     }
   }
@@ -9546,7 +9557,31 @@ app.get('/api/members/:userId/recent-checkins', requireAdmin, async (req, res) =
 // 3.1.3. Fetch unlinked registrations for the athlete (without check-in, from Nov 2026 onwards)
 app.get('/api/registrations/unlinked-checkin', requireAuth, async (req, res) => {
   const currentUser = (req as any).user as User;
+  const isAdmin = ['admin', 'master_admin', 'club_admin'].includes(currentUser.role);
+  const requestedUserId = typeof req.query.userId === 'string' && req.query.userId.trim() ? req.query.userId.trim() : '';
+  const targetUserId = (isAdmin && requestedUserId) ? requestedUserId : currentUser.id;
+
   try {
+    if (currentUser.role === 'club_admin' && targetUserId !== currentUser.id) {
+      const targetRes = await pool.query('SELECT club_id FROM users WHERE id = $1', [targetUserId]);
+      const targetClubId = targetRes.rows[0]?.club_id;
+      const belongsToClub = Boolean(
+        currentUser.clubId &&
+        (targetClubId === currentUser.clubId || (currentUser.clubId === 'club_aranas' && !targetClubId))
+      );
+      let hasCheckinInClub = false;
+      if (!belongsToClub && currentUser.clubId) {
+        const chkRes = await pool.query(
+          'SELECT 1 FROM club_checkins WHERE user_id = $1 AND club_id = $2 LIMIT 1',
+          [targetUserId, currentUser.clubId]
+        );
+        hasCheckinInClub = chkRes.rows.length > 0;
+      }
+      if (!belongsToClub && !hasCheckinInClub) {
+        return res.status(403).json({ error: 'Não autorizado a consultar inscrições de atletas de outro clube.' });
+      }
+    }
+
     const r = await pool.query(
       `SELECT r.*, c.title as championship_title, s.title as stage_title, s.stage_num, s.date as stage_date,
               m.name as modality_name, w.model as weapon_model, w.caliber as weapon_caliber
@@ -9561,7 +9596,7 @@ app.get('/api/registrations/unlinked-checkin', requireAuth, async (req, res) => 
            COALESCE(r.data_execucao, s.date, substring(r.registered_at from 1 for 10)) >= '2026-11-01'
          )
        ORDER BY COALESCE(r.data_execucao, s.date, substring(r.registered_at from 1 for 10)) DESC, r.registered_at DESC`,
-      [currentUser.id]
+      [targetUserId]
     );
     res.json({
       registrations: r.rows.map(row => ({

@@ -36,6 +36,8 @@ interface CheckoutActivityModalProps {
   stages?: Stage[];
   registrations?: Registration[];
   staySeconds: number;
+  managerMode?: boolean;
+  targetAthlete?: User | null;
   onClose: () => void;
   onCheckoutComplete: () => void;
   onWeaponClaimed?: (weapon: Weapon) => void | Promise<void>;
@@ -49,12 +51,32 @@ export default function CheckoutActivityModal({
   championships = [],
   stages = [],
   staySeconds,
+  managerMode = false,
+  targetAthlete = null,
   onClose,
   onCheckoutComplete,
   onWeaponClaimed,
 }: CheckoutActivityModalProps) {
+  // Atleta efetivo (no modo gestor é o atleta dono do check-in; no modo atleta é o próprio currentUser)
+  const effectiveAthlete = useMemo<User | null>(() => {
+    if (!managerMode) return currentUser;
+    if (targetAthlete) return targetAthlete;
+    return {
+      id: activeCheckin.userId,
+      fullName: activeCheckin.athleteName || 'Atleta',
+      cpf: activeCheckin.athleteCpf || '',
+      crNumber: activeCheckin.athleteCr || '',
+    } as User;
+  }, [managerMode, targetAthlete, currentUser, activeCheckin]);
+
   // Step: 'activities' | 'add_training' | 'competition'
   const [step, setStep] = useState<'activities' | 'add_training' | 'competition'>('activities');
+
+  // Campos extras exclusivos do modo gestor (quando o clube dá baixa em saída esquecida)
+  const [checkoutDateTime, setCheckoutDateTime] = useState<string>(() => getLocalSaoPauloDateTime());
+  const [managerNotes, setManagerNotes] = useState<string>(
+    'Baixa manual de saída realizada pela administração do clube.'
+  );
 
   // Linked trainings for this check-in
   const [sessionTrainings, setSessionTrainings] = useState<TrainingSession[]>([]);
@@ -106,12 +128,30 @@ export default function CheckoutActivityModal({
     return `${pad(m)}m ${pad(s)}s`;
   };
 
+  // Tempo de permanência exibido no cabeçalho (no modo gestor acompanha a data/hora de saída informada)
+  const effectiveStaySeconds = useMemo(() => {
+    if (!managerMode) return staySeconds;
+    const startMs = new Date(activeCheckin.checkinAt).getTime();
+    const endMs = checkoutDateTime ? new Date(checkoutDateTime).getTime() : Date.now();
+    if (isNaN(startMs) || isNaN(endMs)) return staySeconds;
+    return Math.max(0, Math.floor((endMs - startMs) / 1000));
+  }, [managerMode, staySeconds, activeCheckin.checkinAt, checkoutDateTime]);
+
+  const buildAuthHeaders = (withJson = false): Record<string, string> => {
+    const token = typeof window !== 'undefined' ? localStorage.getItem('gg_token') : null;
+    return {
+      ...(withJson ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      'x-user-id': currentUser?.id || '',
+    };
+  };
+
   // Fetch trainings already linked to this checkin
   const fetchSessionTrainings = async () => {
     setLoadingSessionTrainings(true);
     try {
       const res = await fetch(`/api/checkins/${activeCheckin.id}/trainings`, {
-        headers: { 'x-user-id': currentUser?.id || '' },
+        headers: buildAuthHeaders(),
       });
       if (res.ok) {
         const data = await res.json();
@@ -129,12 +169,17 @@ export default function CheckoutActivityModal({
     setLoadingRegistrations(true);
     setCompError('');
     try {
+      const unlinkedUrl =
+        managerMode && activeCheckin.userId
+          ? `/api/registrations/unlinked-checkin?userId=${encodeURIComponent(activeCheckin.userId)}`
+          : '/api/registrations/unlinked-checkin';
+
       const [linkedRes, unlinkedRes] = await Promise.all([
         fetch(`/api/checkins/${activeCheckin.id}/registrations`, {
-          headers: { 'x-user-id': currentUser?.id || '' },
+          headers: buildAuthHeaders(),
         }),
-        fetch('/api/registrations/unlinked-checkin', {
-          headers: { 'x-user-id': currentUser?.id || '' },
+        fetch(unlinkedUrl, {
+          headers: buildAuthHeaders(),
         }),
       ]);
 
@@ -196,10 +241,7 @@ export default function CheckoutActivityModal({
     try {
       const res = await fetch(`/api/checkins/${activeCheckin.id}/unlink-registration`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': currentUser?.id || '',
-        },
+        headers: buildAuthHeaders(true),
         body: JSON.stringify({ registrationId: regId }),
       });
       if (res.ok) {
@@ -223,10 +265,7 @@ export default function CheckoutActivityModal({
     try {
       const res = await fetch(`/api/checkins/${activeCheckin.id}/link-registrations`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': currentUser?.id || '',
-        },
+        headers: buildAuthHeaders(true),
         body: JSON.stringify({
           registrationIds: selectedRegIds,
         }),
@@ -296,8 +335,8 @@ export default function CheckoutActivityModal({
     for (const w of exactWeaponSearchResults || []) {
       if (w?.id) mergedMap.set(w.id, w);
     }
-    return filterSelectableWeapons(Array.from(mergedMap.values()), currentUser, trainingForm.weaponSearchQuery).all;
-  }, [trainingForm.weaponSearchQuery, weapons, exactWeaponSearchResults, currentUser]);
+    return filterSelectableWeapons(Array.from(mergedMap.values()), effectiveAthlete, trainingForm.weaponSearchQuery).all;
+  }, [trainingForm.weaponSearchQuery, weapons, exactWeaponSearchResults, effectiveAthlete]);
 
   // Handle Training Save
   const handleSaveTraining = async (e: React.FormEvent) => {
@@ -324,8 +363,8 @@ export default function CheckoutActivityModal({
 
     setSavingTraining(true);
     try {
-      const payload = {
-        dateTime: trainingForm.dateTime,
+      const payload: Record<string, unknown> = {
+        dateTime: managerMode ? activeCheckin.checkinAt : trainingForm.dateTime,
         weaponId: trainingForm.selectedWeapon?.id,
         weaponName: weaponNameToSave,
         weaponCaliber: trainingForm.weaponCaliber || trainingForm.selectedWeapon?.caliber || '',
@@ -337,14 +376,18 @@ export default function CheckoutActivityModal({
         score: Number(trainingForm.score) || 0,
         notes: trainingForm.notes,
         checkinId: activeCheckin.id,
+        clubId: activeCheckin.clubId,
       };
+      if (managerMode && activeCheckin.userId) {
+        payload.targetUserId = activeCheckin.userId;
+        if (checkoutDateTime) {
+          payload.departureTime = new Date(checkoutDateTime).toISOString();
+        }
+      }
 
       const res = await fetch('/api/trainings', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': currentUser?.id || '',
-        },
+        headers: buildAuthHeaders(true),
         body: JSON.stringify(payload),
       });
 
@@ -380,6 +423,11 @@ export default function CheckoutActivityModal({
 
   // Finalize Check-out
   const handleFinalizeCheckout = async () => {
+    if (managerMode && !checkoutDateTime) {
+      setCheckoutError('Informe a data e hora da saída (check-out).');
+      return;
+    }
+
     setSubmittingCheckout(true);
     setCheckoutError('');
 
@@ -400,17 +448,22 @@ export default function CheckoutActivityModal({
       if (manualCompNote.trim()) {
         notesParts.push(`Obs: ${manualCompNote.trim()}`);
       }
+      if (managerMode && managerNotes.trim()) {
+        notesParts.push(managerNotes.trim());
+      }
       if (notesParts.length === 0) {
-        notesParts.push('Saída registrada sem disparos informados (visita/reunião).');
+        notesParts.push(
+          managerMode
+            ? 'Baixa manual de saída realizada pela administração do clube.'
+            : 'Saída registrada sem disparos informados (visita/reunião).'
+        );
       }
 
       const res = await fetch(`/api/checkins/${activeCheckin.id}/checkout`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': currentUser?.id || '',
-        },
+        headers: buildAuthHeaders(true),
         body: JSON.stringify({
+          ...(managerMode && checkoutDateTime ? { checkoutAt: new Date(checkoutDateTime).toISOString() } : {}),
           notes: notesParts.join(' | '),
           registrationIds: selectedRegIds,
         }),
@@ -440,11 +493,17 @@ export default function CheckoutActivityModal({
             </div>
             <div>
               <h3 className="text-base font-bold leading-tight">Check-out no Clube</h3>
-              <p className="text-[11px] text-amber-100 flex items-center gap-1.5 mt-0.5">
+              <p className="text-[11px] text-amber-100 flex items-center gap-1.5 mt-0.5 flex-wrap">
+                {managerMode && effectiveAthlete?.fullName && (
+                  <>
+                    <span className="font-bold text-white">{effectiveAthlete.fullName}</span>
+                    <span>•</span>
+                  </>
+                )}
                 <span>{activeCheckin.clubName}</span>
                 <span>•</span>
                 <span className="font-mono bg-black/20 px-2 py-0.2 rounded-md font-bold">
-                  ⏱️ {formatStay(staySeconds)}
+                  ⏱️ {formatStay(effectiveStaySeconds)}
                 </span>
               </p>
             </div>
@@ -468,9 +527,53 @@ export default function CheckoutActivityModal({
                   Relacionar Atividades Praticadas
                 </h4>
                 <p className="text-[11px] text-amber-800 leading-relaxed">
-                  Antes de registrar sua saída, informe quais atividades você praticou no clube. Treinamentos e competições vinculados a este check-in contam com comprovação de presença biométrica e GPS para seu relatório de habitualidade.
+                  {managerMode
+                    ? 'Antes de registrar a saída do atleta, informe quais atividades foram praticadas no clube. Treinamentos e competições vinculados a este check-in contam com comprovação de presença biométrica e GPS para o relatório de habitualidade.'
+                    : 'Antes de registrar sua saída, informe quais atividades você praticou no clube. Treinamentos e competições vinculados a este check-in contam com comprovação de presença biométrica e GPS para seu relatório de habitualidade.'}
                 </p>
               </div>
+
+              {managerMode && (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] border-b border-slate-200/80 pb-2">
+                    <div>
+                      <span className="text-slate-500">Atleta: </span>
+                      <span className="font-bold text-slate-900">{effectiveAthlete?.fullName || activeCheckin.athleteName}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Entrada: </span>
+                      <span className="font-mono font-semibold text-slate-700">
+                        {new Date(activeCheckin.checkinAt).toLocaleString('pt-BR')}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Data e Hora da Saída (Check-out) *
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={checkoutDateTime}
+                        onChange={(e) => setCheckoutDateTime(e.target.value)}
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-amber-500 outline-none transition font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Observação do Gestor (Opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={managerNotes}
+                        onChange={(e) => setManagerNotes(e.target.value)}
+                        placeholder="Ex: Saída manual registrada pela secretaria..."
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-amber-500 outline-none transition"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* List of Registered Trainings in this Session */}
               {sessionTrainings.length > 0 && (
@@ -800,7 +903,7 @@ export default function CheckoutActivityModal({
                           </div>
                         ) : (
                           searchFilteredWeapons.map((w) => {
-                            const isMine = isWeaponLinkedToAthlete(w, currentUser);
+                            const isMine = isWeaponLinkedToAthlete(w, effectiveAthlete);
                             const claimable = isWeaponClaimable(w);
                             return (
                               <div
@@ -1132,7 +1235,7 @@ export default function CheckoutActivityModal({
       <ClaimWeaponModal
         isOpen={Boolean(claimModalState)}
         weapon={claimModalState?.weapon || null}
-        athlete={currentUser ? { id: currentUser.id, fullName: currentUser.fullName, cpf: currentUser.cpf } : null}
+        athlete={effectiveAthlete ? { id: effectiveAthlete.id, fullName: effectiveAthlete.fullName, cpf: effectiveAthlete.cpf } : null}
         actingUserId={currentUser?.id}
         searchedIdentifier={claimModalState?.searchedIdentifier || ''}
         onClose={() => setClaimModalState(null)}

@@ -5,9 +5,10 @@ import {
   ChevronLeft, ChevronRight, Navigation, FileText, Download, Printer, ExternalLink,
   Plus, Target, Crosshair
 } from 'lucide-react';
-import { User as UserType, Club, ClubCheckin, Weapon, Modality, TrainingSession } from '../types';
+import { User as UserType, Club, ClubCheckin, Weapon, Modality } from '../types';
 import { downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
 import { isWeaponLinkedToAthlete, normalizeSearchText, resolveWeaponSerial } from '../utils/textSearch';
+import CheckoutActivityModal from './CheckoutActivityModal';
 
 interface CheckinsManagerProps {
   currentUser: UserType | null;
@@ -15,6 +16,7 @@ interface CheckinsManagerProps {
   users?: UserType[];
   weapons?: Weapon[];
   modalities?: Modality[];
+  onWeaponClaimed?: (weapon: Weapon) => void | Promise<void>;
 }
 
 export default function CheckinsManager({
@@ -22,7 +24,8 @@ export default function CheckinsManager({
   clubs,
   users = [],
   weapons = [],
-  modalities = []
+  modalities = [],
+  onWeaponClaimed,
 }: CheckinsManagerProps) {
   // Filters State
   const [athleteQuery, setAthleteQuery] = useState('');
@@ -38,26 +41,8 @@ export default function CheckinsManager({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Manual Checkout Modal
+  // Manual Checkout Modal (usa o mesmo CheckoutActivityModal do atleta em modo gestor)
   const [checkoutTarget, setCheckoutTarget] = useState<ClubCheckin | null>(null);
-  const [checkoutDateTime, setCheckoutDateTime] = useState('');
-  const [checkoutNotes, setCheckoutNotes] = useState('');
-  const [savingCheckout, setSavingCheckout] = useState(false);
-  const [checkoutError, setCheckoutError] = useState('');
-
-  // Manual Checkout with Training Link State
-  const [linkTrainingOnCheckout, setLinkTrainingOnCheckout] = useState(false);
-  const [existingCheckinTrainings, setExistingCheckinTrainings] = useState<TrainingSession[]>([]);
-  const [loadingExistingTrainings, setLoadingExistingTrainings] = useState(false);
-  const [checkoutSelectedWeaponId, setCheckoutSelectedWeaponId] = useState('');
-  const [checkoutWeaponName, setCheckoutWeaponName] = useState('');
-  const [checkoutWeaponCaliber, setCheckoutWeaponCaliber] = useState('');
-  const [checkoutWeaponOwnerType, setCheckoutWeaponOwnerType] = useState<'propria' | 'clube'>('propria');
-  const [checkoutOwnAmmoShots, setCheckoutOwnAmmoShots] = useState('');
-  const [checkoutClubAmmoShots, setCheckoutClubAmmoShots] = useState('');
-  const [checkoutClubAmmoType, setCheckoutClubAmmoType] = useState<'nova' | 'recarga'>('recarga');
-  const [checkoutModality, setCheckoutModality] = useState('Treino Livre');
-  const [checkoutScore, setCheckoutScore] = useState<number | ''>('');
 
   // Retroactive Manual Check-in Modal (Datas Passadas)
   const [isRetroCheckinModalOpen, setIsRetroCheckinModalOpen] = useState(false);
@@ -517,51 +502,16 @@ export default function CheckinsManager({
     return { total, active, avgMinutes };
   }, [checkins]);
 
-  // Open manual checkout modal
-  const startManualCheckout = async (chk: ClubCheckin) => {
+  // Open manual checkout modal (reutiliza o mesmo CheckoutActivityModal do atleta)
+  const startManualCheckout = (chk: ClubCheckin) => {
     setCheckoutTarget(chk);
-    setCheckoutDateTime(toLocalDatetimeInput(new Date()));
-    setCheckoutNotes('Baixa manual de saída realizada pela administração do clube.');
-    setCheckoutError('');
-    setLinkTrainingOnCheckout(false);
-    setCheckoutSelectedWeaponId('');
-    setCheckoutWeaponName('');
-    setCheckoutWeaponCaliber('');
-    setCheckoutWeaponOwnerType('propria');
-    setCheckoutOwnAmmoShots('');
-    setCheckoutClubAmmoShots('');
-    setCheckoutClubAmmoType('recarga');
-    setCheckoutModality('Treino Livre');
-    setCheckoutScore('');
-
-    setLoadingExistingTrainings(true);
-    try {
-      const res = await fetch(`/api/checkins/${chk.id}/trainings`, {
-        headers: { 'x-user-id': currentUser?.id || '' }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setExistingCheckinTrainings(data.trainings || []);
-      } else {
-        setExistingCheckinTrainings([]);
-      }
-    } catch {
-      setExistingCheckinTrainings([]);
-    } finally {
-      setLoadingExistingTrainings(false);
-    }
   };
 
-  // User/Weapon derivations for checkoutTarget
+  // User derivation for checkoutTarget
   const checkoutAthleteUser = useMemo(() => {
     if (!checkoutTarget) return null;
     return users.find(u => u.id === checkoutTarget.userId) || null;
   }, [checkoutTarget, users]);
-
-  const checkoutAthleteWeapons = useMemo(() => {
-    if (!checkoutTarget) return [];
-    return weapons.filter(w => isWeaponLinkedToAthlete(w, checkoutAthleteUser || { id: checkoutTarget.userId }));
-  }, [checkoutTarget, checkoutAthleteUser, weapons]);
 
   const currentClubId = useMemo(() => {
     return activeClub?.id || currentUser?.clubId || (clubs[0]?.id || 'club_aranas');
@@ -589,8 +539,8 @@ export default function CheckinsManager({
   }, [retroSelectedAthleteId, retroAthleteUser, weapons]);
 
   const clubWeapons = useMemo(() => {
-    return weapons.filter(w => w.ownerType === 'clube');
-  }, [weapons]);
+    return weapons.filter(w => w.ownerType === 'clube' && (!w.clubId || w.clubId === currentClubId));
+  }, [weapons, currentClubId]);
 
   const filteredRetroAthletes = useMemo(() => {
     if (!retroAthleteSearch.trim()) {
@@ -607,82 +557,6 @@ export default function CheckinsManager({
       return nameMatch || crMatch || crDigitsMatch || cpfDigitsMatch;
     }).slice(0, 30);
   }, [allClubAthletes, retroAthleteSearch]);
-
-  // Submit manual checkout
-  const handleConfirmCheckout = async () => {
-    if (!checkoutTarget) return;
-    setSavingCheckout(true);
-    setCheckoutError('');
-
-    try {
-      const res = await fetch(`/api/checkins/${checkoutTarget.id}/checkout`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-id': currentUser?.id || '',
-        },
-        body: JSON.stringify({
-          checkoutAt: checkoutDateTime ? new Date(checkoutDateTime).toISOString() : new Date().toISOString(),
-          notes: checkoutNotes,
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data.error || 'Erro ao dar checkout.');
-      }
-
-      // If linking training on checkout
-      if (linkTrainingOnCheckout) {
-        if (!checkoutWeaponName.trim() && !checkoutSelectedWeaponId) {
-          throw new Error('Selecione ou informe a arma do treinamento.');
-        }
-
-        const own = Math.max(0, Number(checkoutOwnAmmoShots) || 0);
-        const club = Math.max(0, Number(checkoutClubAmmoShots) || 0);
-        if (own === 0 && club === 0) {
-          throw new Error('Informe ao menos a quantidade de disparos efetuados (própria ou do clube).');
-        }
-
-        const trainRes = await fetch('/api/trainings', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-id': currentUser?.id || '',
-          },
-          body: JSON.stringify({
-            targetUserId: checkoutTarget.userId,
-            checkinId: checkoutTarget.id,
-            clubId: checkoutTarget.clubId,
-            dateTime: checkoutTarget.checkinAt,
-            departureTime: checkoutDateTime ? new Date(checkoutDateTime).toISOString() : new Date().toISOString(),
-            weaponId: checkoutSelectedWeaponId || undefined,
-            weaponName: checkoutWeaponName || 'Arma informada no checkout',
-            weaponCaliber: checkoutWeaponCaliber || '',
-            weaponOwnerType: checkoutWeaponOwnerType,
-            ownAmmoShots: own,
-            clubAmmoShots: club,
-            clubAmmoType: checkoutClubAmmoType,
-            modality: checkoutModality || 'Treino Livre',
-            score: checkoutScore !== '' ? Number(checkoutScore) : 0,
-            notes: checkoutNotes ? `[Checkout Manual] ${checkoutNotes}` : 'Treino registrado na baixa manual pelo clube.',
-          }),
-        });
-
-        if (!trainRes.ok) {
-          const trainData = await trainRes.json();
-          console.warn('Erro ao salvar treino no checkout manual:', trainData.error);
-        }
-      }
-
-      setCheckoutTarget(null);
-      fetchCheckins();
-    } catch (err: any) {
-      setCheckoutError(err.message || 'Falha ao registrar saída.');
-    } finally {
-      setSavingCheckout(false);
-    }
-  };
 
   // Open Retroactive Check-in Modal
   const openRetroCheckinModal = () => {
@@ -1230,321 +1104,26 @@ export default function CheckinsManager({
         </div>
       </div>
 
-      {/* Modal: Manual Checkout */}
+      {/* Modal: Check-out do Clube (exatamente o mesmo CheckoutActivityModal do atleta em modo gestor) */}
       {checkoutTarget && (
-        <div
-          onClick={() => setCheckoutTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/70 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md my-auto flex flex-col max-h-[92vh] overflow-hidden"
-          >
-            <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-5 py-4 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2">
-                <LogOut className="w-5 h-5 text-emerald-200" />
-                <h3 className="font-bold text-sm">Dar Check-out Manual</h3>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-emerald-100 hidden sm:inline">ESC para fechar</span>
-                <button
-                  type="button"
-                  onClick={() => setCheckoutTarget(null)}
-                  className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 transition flex items-center justify-center cursor-pointer text-white"
-                  title="Fechar (Esc)"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-4 text-xs text-slate-800 overflow-y-auto flex-1">
-              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-1.5">
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Atleta:</span>
-                  <span className="font-bold text-slate-900">{checkoutTarget.athleteName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500">Entrada Registrada:</span>
-                  <span className="font-mono font-semibold text-slate-700">
-                    {new Date(checkoutTarget.checkinAt).toLocaleString('pt-BR')}
-                  </span>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Data e Hora da Saída (Check-out) *
-                </label>
-                <input
-                  type="datetime-local"
-                  value={checkoutDateTime}
-                  onChange={(e) => setCheckoutDateTime(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-emerald-500 outline-none transition font-mono"
-                />
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Se o atleta esqueceu de dar saída ao deixar o estande, informe o horário estimado.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Observação do Gestor</label>
-                <textarea
-                  rows={2}
-                  value={checkoutNotes}
-                  onChange={(e) => setCheckoutNotes(e.target.value)}
-                  placeholder="Ex: Saída manual registrada pela secretaria..."
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-emerald-500 outline-none transition"
-                />
-              </div>
-
-              {/* Opção de Vincular Treinamento no Checkout */}
-              <div className="pt-3 border-t border-slate-200/80 space-y-3">
-                <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-800 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={linkTrainingOnCheckout}
-                    onChange={(e) => setLinkTrainingOnCheckout(e.target.checked)}
-                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                  />
-                  <Target className="w-4 h-4 text-emerald-600" />
-                  <span>Vincular / Registrar Treinamento nesta Saída</span>
-                </label>
-
-                {loadingExistingTrainings && (
-                  <div className="flex items-center gap-2 text-slate-500 text-xs py-1">
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-                    <span>Verificando treinamentos existentes...</span>
-                  </div>
-                )}
-
-                {existingCheckinTrainings.length > 0 && (
-                  <div className="bg-blue-50 border border-blue-200 rounded-xl p-2.5 text-xs text-blue-900">
-                    <span className="font-bold">ℹ️ Este check-in já possui {existingCheckinTrainings.length} treino(s) registrado(s):</span>
-                    <ul className="list-disc list-inside mt-1 space-y-0.5 text-[11px] text-blue-800">
-                      {existingCheckinTrainings.map(t => (
-                        <li key={t.id}>
-                          <strong>{t.weaponName}</strong> ({t.caliber || 'Sem calibre'}) — {t.totalShots} tiros — {t.modality || 'Treino Livre'}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {linkTrainingOnCheckout && (
-                  <div className="bg-slate-50/80 p-3.5 rounded-xl border border-slate-200 space-y-3 animate-in fade-in duration-150">
-                    <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wide block">
-                      Dados do Treinamento / Habitualidade
-                    </span>
-
-                    {/* Tipo de Posse da Arma */}
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Origem da Arma</label>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCheckoutWeaponOwnerType('propria');
-                            setCheckoutSelectedWeaponId('');
-                            setCheckoutWeaponName('');
-                            setCheckoutWeaponCaliber('');
-                          }}
-                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-bold text-xs border transition cursor-pointer ${
-                            checkoutWeaponOwnerType === 'propria'
-                              ? 'bg-emerald-50 border-emerald-500 text-emerald-800 shadow-xs'
-                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          🎯 Arma do Atleta
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCheckoutWeaponOwnerType('clube');
-                            setCheckoutSelectedWeaponId('');
-                            setCheckoutWeaponName('');
-                            setCheckoutWeaponCaliber('');
-                          }}
-                          className={`flex-1 py-1.5 px-2.5 rounded-xl font-bold text-xs border transition cursor-pointer ${
-                            checkoutWeaponOwnerType === 'clube'
-                              ? 'bg-purple-50 border-purple-500 text-purple-800 shadow-xs'
-                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          🏛️ Arma do Clube
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Seleção de Arma */}
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
-                        Arma Utilizada {checkoutWeaponOwnerType === 'propria' ? '(Acervo do Atleta)' : '(Acervo do Clube)'}
-                      </label>
-                      <select
-                        value={checkoutSelectedWeaponId}
-                        onChange={(e) => {
-                          const wId = e.target.value;
-                          setCheckoutSelectedWeaponId(wId);
-                          const chosen = weapons.find(w => w.id === wId);
-                          if (chosen) {
-                            setCheckoutWeaponName(`${chosen.manufacturer || ''} ${chosen.model || ''}`.trim() || chosen.weaponNumber || 'Arma Cadastrada');
-                            setCheckoutWeaponCaliber(chosen.caliber || '');
-                          }
-                        }}
-                        className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs focus:border-emerald-500 outline-none transition"
-                      >
-                        <option value="">Selecione a arma na lista ou digite abaixo...</option>
-                        {(checkoutWeaponOwnerType === 'propria' ? checkoutAthleteWeapons : clubWeapons).map((w) => (
-                          <option key={w.id} value={w.id}>
-                            {w.manufacturer} {w.model} ({w.caliber || 'S/C'}) — Série: {resolveWeaponSerial(w)} • Sigma: {w.sigmaNumber || 'N/A'}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Nome e Calibre da Arma (caso queira digitar ou editar) */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modelo da Arma *</label>
-                        <input
-                          type="text"
-                          value={checkoutWeaponName}
-                          onChange={(e) => setCheckoutWeaponName(e.target.value)}
-                          placeholder="Ex: Taurus PT92"
-                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Calibre *</label>
-                        <input
-                          type="text"
-                          value={checkoutWeaponCaliber}
-                          onChange={(e) => setCheckoutWeaponCaliber(e.target.value)}
-                          placeholder="Ex: 9mm, .40, .38"
-                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
-                        />
-                      </div>
-                    </div>
-
-                    {/* Disparos */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Disparos (Própria)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={checkoutOwnAmmoShots}
-                          onChange={(e) => setCheckoutOwnAmmoShots(e.target.value)}
-                          placeholder="0"
-                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Disparos (Clube)</label>
-                        <input
-                          type="number"
-                          min="0"
-                          value={checkoutClubAmmoShots}
-                          onChange={(e) => setCheckoutClubAmmoShots(e.target.value)}
-                          placeholder="0"
-                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
-                        />
-                      </div>
-                    </div>
-
-                    {Number(checkoutClubAmmoShots) > 0 && (
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Tipo Munição Clube</label>
-                        <div className="flex gap-2">
-                          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                            <input
-                              type="radio"
-                              name="checkoutClubAmmoType"
-                              value="recarga"
-                              checked={checkoutClubAmmoType === 'recarga'}
-                              onChange={() => setCheckoutClubAmmoType('recarga')}
-                            />
-                            <span>Recarga</span>
-                          </label>
-                          <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                            <input
-                              type="radio"
-                              name="checkoutClubAmmoType"
-                              value="nova"
-                              checked={checkoutClubAmmoType === 'nova'}
-                              onChange={() => setCheckoutClubAmmoType('nova')}
-                            />
-                            <span>Original / Nova</span>
-                          </label>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Modalidade e Pontuação */}
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Modalidade</label>
-                        <select
-                          value={checkoutModality}
-                          onChange={(e) => setCheckoutModality(e.target.value)}
-                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
-                        >
-                          <option value="Treino Livre">Treino Livre</option>
-                          {modalities.map(m => (
-                            <option key={m.id} value={m.name}>{m.name}</option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Pontos (Opcional)</label>
-                        <input
-                          type="number"
-                          value={checkoutScore}
-                          onChange={(e) => setCheckoutScore(e.target.value === '' ? '' : Number(e.target.value))}
-                          placeholder="Ex: 85"
-                          className="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:border-emerald-500 outline-none transition"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {checkoutError && (
-                <div className="bg-red-50 text-red-700 p-2.5 rounded-xl text-[11px] font-semibold border border-red-200">
-                  {checkoutError}
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setCheckoutTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold hover:bg-slate-50 transition cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmCheckout}
-                  disabled={savingCheckout || !checkoutDateTime}
-                  className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2 rounded-xl font-bold transition shadow-md shadow-emerald-600/20 flex items-center gap-1.5 cursor-pointer"
-                >
-                  {savingCheckout ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Registrando...
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Confirmar Saída
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <CheckoutActivityModal
+          currentUser={currentUser}
+          managerMode={true}
+          targetAthlete={checkoutAthleteUser}
+          activeCheckin={{
+            ...checkoutTarget,
+            clubName: checkoutTarget.clubName || activeClub?.name || activeClub?.fantasyName || 'Clube de Tiro',
+          }}
+          weapons={weapons}
+          modalities={modalities}
+          staySeconds={Math.max(0, Math.floor((Date.now() - new Date(checkoutTarget.checkinAt).getTime()) / 1000))}
+          onWeaponClaimed={onWeaponClaimed}
+          onClose={() => setCheckoutTarget(null)}
+          onCheckoutComplete={() => {
+            setCheckoutTarget(null);
+            fetchCheckins();
+          }}
+        />
       )}
 
       {/* Modal: Novo Check-in e Check-out Manual Retroativo (Datas Passadas) */}

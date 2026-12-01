@@ -12552,7 +12552,7 @@ export default function AdminPanel({
 
 
       case 'checkins':
-        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} users={users || []} weapons={weapons || []} modalities={modalities || []} />;
+        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} users={users || []} weapons={weapons || []} modalities={modalities || []} onWeaponClaimed={onWeaponClaimed} />;
 
       case 'validar_checkins':
         return (
@@ -14055,7 +14055,7 @@ export default function AdminPanel({
       }
 
       case 'checkins':
-        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} users={users || []} weapons={weapons || []} modalities={modalities || []} />;
+        return <CheckinsManager currentUser={currentUser} clubs={clubs || []} users={users || []} weapons={weapons || []} modalities={modalities || []} onWeaponClaimed={onWeaponClaimed} />;
 
       case 'novo_campeonato':
         return (
