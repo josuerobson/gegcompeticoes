@@ -108,7 +108,7 @@ interface AdminPanelProps {
   }) => Promise<void>;
   settings?: { [key: string]: string };
   onSaveSetting?: (key: string, value: string) => Promise<void>;
-  onCreateMember: (fields: { fullName: string; cpf: string; email: string; password: string; clubId?: string }) => Promise<{ user?: User; error?: string }>;
+  onCreateMember: (fields: { fullName: string; cpf: string; email: string; password: string; clubId?: string; [key: string]: unknown }) => Promise<{ user?: User; error?: string }>;
   onUpdateMemberProfile: (memberId: string, fields: Record<string, unknown>) => Promise<boolean>;
   onUploadMemberDocument: (memberId: string, kind: string, file: File) => Promise<boolean>;
   clubs: Club[];
@@ -9735,12 +9735,27 @@ export default function AdminPanel({
   const [scoreSuccess, setScoreSuccess] = useState(false);
 
   // MOCK states for new features
-  // Member signup — "Cadastrar Membros": quick-create a member, then
-  // progressively complete their profile the same way "Meu Cadastro" does.
+  // Member signup — "Cadastrar Membros": inicia recolhido e, ao expandir,
+  // exibe o formulário completo com todas as informações do atleta.
+  const EMPTY_CREATE_MEMBER_FORM = {
+    fullName: '', cpf: '', email: '', password: '',
+    isCac: false, birthDate: '', sex: '',
+    fatherName: '', motherName: '', nationality: '',
+    crNumber: '', crValidity: '', militaryRegion: '', clubAffiliationDate: '',
+    signatureExpiry: '', annuityPlanId: '', bookNumber: '',
+    phone: '',
+    cep: '', address: '', addressNumber: '', complement: '', neighborhood: '', city: '', state: '',
+  };
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-  const [createMemberForm, setCreateMemberForm] = useState({ fullName: '', cpf: '', email: '', password: '' });
+  const [showCreateMemberForm, setShowCreateMemberForm] = useState(false);
+  const [createMemberForm, setCreateMemberForm] = useState(EMPTY_CREATE_MEMBER_FORM);
+  const [createMemberDocs, setCreateMemberDocs] = useState<{ rg_cnh: File | null; cr: File | null; declaracao_filiacao: File | null }>({
+    rg_cnh: null, cr: null, declaracao_filiacao: null
+  });
+  const [createMemberDocError, setCreateMemberDocError] = useState('');
   const [creatingMember, setCreatingMember] = useState(false);
   const [createMemberError, setCreateMemberError] = useState('');
+  const [createMemberSuccess, setCreateMemberSuccess] = useState('');
 
   // Member search & filter states
   const [memberSearchQuery, setMemberSearchQuery] = useState('');
@@ -10326,13 +10341,63 @@ export default function AdminPanel({
   const handleCreateMemberSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateMemberError('');
+    setCreateMemberSuccess('');
+    if (!createMemberForm.fullName.trim() || !createMemberForm.cpf.trim() || !createMemberForm.email.trim() || !createMemberForm.password.trim()) {
+      setCreateMemberError('Preencha nome completo, CPF, e-mail e senha inicial.');
+      return;
+    }
     setCreatingMember(true);
-    const result = await onCreateMember(createMemberForm);
-    setCreatingMember(false);
+    const payload = {
+      fullName: createMemberForm.fullName.trim(),
+      cpf: createMemberForm.cpf.trim(),
+      email: createMemberForm.email.trim(),
+      password: createMemberForm.password,
+      isCac: createMemberForm.isCac,
+      birthDate: createMemberForm.birthDate || null,
+      sex: createMemberForm.sex || null,
+      fatherName: createMemberForm.fatherName || null,
+      motherName: createMemberForm.motherName || null,
+      nationality: createMemberForm.nationality || null,
+      crNumber: createMemberForm.isCac ? (createMemberForm.crNumber || null) : null,
+      crValidity: createMemberForm.isCac ? (createMemberForm.crValidity || null) : null,
+      militaryRegion: createMemberForm.isCac ? (createMemberForm.militaryRegion || null) : null,
+      clubAffiliationDate: createMemberForm.isCac ? (createMemberForm.clubAffiliationDate || null) : null,
+      signatureExpiry: createMemberForm.signatureExpiry || null,
+      annuityPlanId: createMemberForm.annuityPlanId || null,
+      bookNumber: createMemberForm.bookNumber || null,
+      phone: createMemberForm.phone || null,
+      cep: createMemberForm.cep || null,
+      address: createMemberForm.address || null,
+      addressNumber: createMemberForm.addressNumber || null,
+      complement: createMemberForm.complement || null,
+      neighborhood: createMemberForm.neighborhood || null,
+      city: createMemberForm.city || null,
+      state: createMemberForm.state || null,
+    };
+    const result = await onCreateMember(payload);
     if (result.user) {
-      setCreateMemberForm({ fullName: '', cpf: '', email: '', password: '' });
-      setSelectedMemberId(result.user.id);
+      // Faz upload de documentos opcionais anexados durante o cadastro
+      const docsToUpload: Array<[string, File | null]> = [
+        ['rg_cnh', createMemberDocs.rg_cnh],
+        ...(createMemberForm.isCac ? [
+          ['cr', createMemberDocs.cr] as [string, File | null],
+          ['declaracao_filiacao', createMemberDocs.declaracao_filiacao] as [string, File | null],
+        ] : []),
+      ];
+      for (const [kind, file] of docsToUpload) {
+        if (file) {
+          await onUploadMemberDocument(result.user.id, kind, file);
+        }
+      }
+      setCreatingMember(false);
+      setCreateMemberForm(EMPTY_CREATE_MEMBER_FORM);
+      setCreateMemberDocs({ rg_cnh: null, cr: null, declaracao_filiacao: null });
+      setCreateMemberDocError('');
+      setShowCreateMemberForm(false);
+      setCreateMemberSuccess(`Membro "${result.user.fullName}" cadastrado com sucesso!`);
+      setTimeout(() => setCreateMemberSuccess(''), 5000);
     } else {
+      setCreatingMember(false);
       setCreateMemberError(result.error || 'Erro ao cadastrar membro.');
     }
   };
@@ -10541,9 +10606,13 @@ export default function AdminPanel({
     setResettingAthlete(true);
     setResetAthleteError('');
     try {
+      const token = localStorage.getItem('gg_token');
       const res = await fetch(`/api/admin/athletes/${resetAthleteTarget.id}/reset-password`, {
         method: 'POST',
-        headers: { 'x-user-id': currentUser?.id || '' }
+        headers: {
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
+          'x-user-id': currentUser?.id || ''
+        }
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Erro ao gerar nova senha.');
@@ -11734,25 +11803,70 @@ export default function AdminPanel({
       case 'cadastrar_membros':
         return (
           <div className="space-y-6">
-            <div id="member-edit-card" className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs scroll-mt-6">
-              <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-                <div>
-                  <h3 className="font-display font-bold text-slate-900 text-base">
-                    {selectedMember ? `Editando Cadastro: ${selectedMember.fullName}` : 'Cadastrar Novo Sócio / Atleta'}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    {selectedMember
-                      ? 'Preencha ou atualize as informações completas do atleta — cada seção é salva de forma independente.'
-                      : 'Crie o login do atleta; o resto do cadastro pode ser completado depois.'}
-                  </p>
+            {createMemberSuccess && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3.5 rounded-2xl flex items-center justify-between gap-2 text-xs font-semibold shadow-xs">
+                <div className="flex items-center gap-2">
+                  <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span>{createMemberSuccess}</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateMemberSuccess('')}
+                  className="text-emerald-600 hover:text-emerald-800 cursor-pointer p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <div id="member-edit-card" className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs scroll-mt-6">
+              <div className={`flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 ${(selectedMember || showCreateMemberForm) ? 'pb-3 border-b border-slate-100' : ''}`}>
                 <div className="flex items-center gap-3">
-                  {selectedMember && (
+                  <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                    <UserPlus className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-slate-900 text-base">
+                      {selectedMember ? `Editando Cadastro: ${selectedMember.fullName}` : 'Cadastrar Novo Sócio / Atleta'}
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      {selectedMember
+                        ? 'Preencha ou atualize as informações completas do atleta — cada seção é salva de forma independente.'
+                        : showCreateMemberForm
+                          ? 'Preencha o formulário completo de cadastro do atleta com todas as informações.'
+                          : 'Clique em "Novo Membro" para abrir o formulário completo de cadastro.'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 self-start sm:self-auto shrink-0">
+                  {selectedMember ? (
                     <span className={`text-[11px] font-bold px-3 py-1.5 rounded-full flex items-center gap-1 ${selectedMember.isProfileComplete ? 'text-emerald-600 bg-emerald-50' : 'text-amber-600 bg-amber-50'}`}>
                       {selectedMember.isProfileComplete ? 'Cadastro completo' : 'Cadastro incompleto'}
                     </span>
+                  ) : showCreateMemberForm ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateMemberForm(false)}
+                      className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+                    >
+                      <ChevronUp className="w-4 h-4" />
+                      Recolher
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCreateMemberForm(true);
+                        setCreateMemberError('');
+                        setCreateMemberDocError('');
+                      }}
+                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      Novo Membro
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
                   )}
-                  <UserPlus className="w-5 h-5 text-blue-600" />
                 </div>
               </div>
 
@@ -11793,11 +11907,20 @@ export default function AdminPanel({
                       )}
                       <button
                         type="button"
+                        onClick={() => { setResetAthleteTarget(selectedMember); setResetAthletePassword(''); setResetAthleteError(''); setResetCopied(false); }}
+                        className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-xs active:scale-95"
+                        title="Gerar uma nova senha de acesso para este atleta"
+                      >
+                        <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                        Nova senha
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setSelectedMemberId(null)}
                         className="bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shadow-xs"
                       >
                         <X className="w-4 h-4 text-slate-500" />
-                        Fechar Edição / Cadastrar Novo
+                        Fechar Edição
                       </button>
                     </div>
                   </div>
@@ -12046,18 +12169,351 @@ export default function AdminPanel({
                     </div>
                   </div>
                 </div>
-              ) : (
+              ) : showCreateMemberForm ? (
                 <form onSubmit={handleCreateMemberSubmit} className="space-y-4 text-slate-800">
                   {createMemberError && (
-                    <div className="bg-red-50 text-red-700 p-3 rounded-xl text-xs font-semibold">{createMemberError}</div>
+                    <div className="bg-red-50 border border-red-200 text-red-700 p-3 rounded-xl text-xs font-semibold">{createMemberError}</div>
                   )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="sm:col-span-2"><MemberField label="Nome completo" value={createMemberForm.fullName} onChange={v => setCreateMemberForm({ ...createMemberForm, fullName: v })} placeholder="Ex: Carlos Cabral" /></div>
-                    <MemberField label="CPF" value={createMemberForm.cpf} onChange={v => setCreateMemberForm({ ...createMemberForm, cpf: v })} placeholder="Ex: 000.000.000-00" />
-                    <MemberField label="E-mail de contato" type="email" value={createMemberForm.email} onChange={v => setCreateMemberForm({ ...createMemberForm, email: v })} placeholder="carlos@exemplo.com" />
-                    <MemberField label="Senha inicial" type="password" value={createMemberForm.password} onChange={v => setCreateMemberForm({ ...createMemberForm, password: v })} />
+
+                  {/* 1. Acesso e Login */}
+                  <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
+                    <h4 className="font-bold text-xs text-slate-700">Acesso e Login (CPF, E-mail e Senha)</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="sm:col-span-2">
+                        <MemberField
+                          label="Nome completo *"
+                          value={createMemberForm.fullName}
+                          onChange={v => setCreateMemberForm({ ...createMemberForm, fullName: v })}
+                          placeholder="Ex: Carlos Cabral"
+                        />
+                      </div>
+                      <MemberField
+                        label="CPF *"
+                        value={createMemberForm.cpf}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, cpf: v })}
+                        placeholder="Ex: 000.000.000-00"
+                      />
+                      <MemberField
+                        label="E-mail de contato *"
+                        type="email"
+                        value={createMemberForm.email}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, email: v })}
+                        placeholder="carlos@exemplo.com"
+                      />
+                      <div className="sm:col-span-2">
+                        <MemberField
+                          label="Senha inicial *"
+                          type="password"
+                          value={createMemberForm.password}
+                          onChange={v => setCreateMemberForm({ ...createMemberForm, password: v })}
+                          placeholder="Defina a senha de acesso inicial do atleta"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex justify-end pt-3 border-t border-slate-100">
+
+                  {/* 2. Dados Cadastrais */}
+                  <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
+                    <h4 className="font-bold text-xs text-slate-700">Dados Cadastrais</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase block">Você é CAC (Caçador, Atirador ou Colecionador)?</label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCreateMemberForm({ ...createMemberForm, isCac: true })}
+                            className={`flex-1 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${createMemberForm.isCac ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-500'}`}
+                          >
+                            Sou CAC
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCreateMemberForm({ ...createMemberForm, isCac: false })}
+                            className={`flex-1 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${!createMemberForm.isCac ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-500'}`}
+                          >
+                            Não sou CAC
+                          </button>
+                        </div>
+                      </div>
+                      <MemberField
+                        label="Data de nascimento"
+                        type="date"
+                        value={createMemberForm.birthDate}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, birthDate: v })}
+                      />
+                      <MemberSelect
+                        label="Sexo"
+                        value={createMemberForm.sex}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, sex: v })}
+                        options={[
+                          { value: 'masculino', label: 'Masculino' },
+                          { value: 'feminino', label: 'Feminino' }
+                        ]}
+                      />
+                      <MemberField
+                        label="Nome do pai"
+                        value={createMemberForm.fatherName}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, fatherName: v })}
+                      />
+                      <MemberField
+                        label="Nome da mãe"
+                        value={createMemberForm.motherName}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, motherName: v })}
+                      />
+                      <MemberField
+                        label="Nacionalidade"
+                        value={createMemberForm.nationality}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, nationality: v })}
+                      />
+                      {createMemberForm.isCac && (
+                        <>
+                          <MemberField
+                            label="CR"
+                            placeholder="Ex: CR-102938-DF"
+                            value={createMemberForm.crNumber}
+                            onChange={v => setCreateMemberForm({ ...createMemberForm, crNumber: v })}
+                          />
+                          <MemberField
+                            label="Validade CR"
+                            type="date"
+                            value={createMemberForm.crValidity}
+                            onChange={v => setCreateMemberForm({ ...createMemberForm, crValidity: v })}
+                          />
+                          <MemberField
+                            label="Região Militar"
+                            value={createMemberForm.militaryRegion}
+                            onChange={v => setCreateMemberForm({ ...createMemberForm, militaryRegion: v })}
+                          />
+                          <MemberField
+                            label="Data de filiação ao clube"
+                            type="date"
+                            value={createMemberForm.clubAffiliationDate}
+                            onChange={v => setCreateMemberForm({ ...createMemberForm, clubAffiliationDate: v })}
+                          />
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3. Validades & Plano de Anuidade */}
+                  <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
+                    <h4 className="font-bold text-xs text-slate-700">Validades & Plano de Anuidade (Exclusivo Diretor)</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <MemberField
+                        label="Vencimento Anuidade"
+                        type="date"
+                        value={createMemberForm.signatureExpiry}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, signatureExpiry: v })}
+                      />
+                      <MemberField
+                        label="Número de registro do livro físico"
+                        value={createMemberForm.bookNumber}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, bookNumber: v })}
+                      />
+                      <div className="sm:col-span-2">
+                        <MemberSelect
+                          label="Plano de Anuidade do Atleta"
+                          value={createMemberForm.annuityPlanId}
+                          onChange={v => setCreateMemberForm({ ...createMemberForm, annuityPlanId: v })}
+                          options={[
+                            { value: '', label: 'Nenhum plano específico (Anuidade Avulsa / Padrão R$ 360,00)' },
+                            ...annuityPlans
+                              .filter(p => !p.clubId || p.clubId === currentUser?.clubId)
+                              .map(p => ({
+                                value: p.id,
+                                label: `${p.name} — R$ ${p.price.toFixed(2)}`
+                              }))
+                          ]}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowClubPlanManager(v => !v)}
+                          className="mt-1.5 text-[11px] font-bold text-blue-600 hover:text-blue-800 cursor-pointer"
+                        >
+                          {showClubPlanManager ? 'Ocultar planos de anuidade do clube' : '+ Criar ou editar planos de anuidade do clube'}
+                        </button>
+
+                        {showClubPlanManager && (
+                          <div className="mt-3 p-4 bg-white border border-slate-200 rounded-xl space-y-3">
+                            <p className="text-[11px] text-slate-500">
+                              Planos criados aqui valem só para os atletas do seu clube — não usam nem afetam os planos do estande principal.
+                            </p>
+                            {planError && <div className="bg-rose-50 border border-rose-200 text-rose-800 p-2.5 rounded-lg text-[11px] font-semibold">{planError}</div>}
+                            {planSuccess && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-2.5 rounded-lg text-[11px] font-semibold">{planSuccess}</div>}
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                              <div className="sm:col-span-5">
+                                <input
+                                  type="text"
+                                  placeholder="Nome do plano (ex: Sócio Ouro)"
+                                  value={planName}
+                                  onChange={e => setPlanName(e.target.value)}
+                                  className="w-full bg-slate-50 border border-slate-200 outline-none p-2 rounded-lg text-xs font-semibold text-slate-800 focus:border-blue-500"
+                                />
+                              </div>
+                              <div className="sm:col-span-3">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  placeholder="Valor (R$)"
+                                  value={planPrice}
+                                  onChange={e => setPlanPrice(e.target.value)}
+                                  className="w-full bg-slate-50 border border-slate-200 outline-none p-2 rounded-lg text-xs font-semibold text-slate-800 focus:border-blue-500 font-mono"
+                                />
+                              </div>
+                              <div className="sm:col-span-4 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={handleSaveAnnuityPlan}
+                                  disabled={savingPlan}
+                                  className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold text-[11px] py-2 rounded-lg transition cursor-pointer"
+                                >
+                                  {savingPlan ? 'Salvando...' : editingPlanId ? 'Atualizar' : 'Criar plano'}
+                                </button>
+                                {editingPlanId && (
+                                  <button
+                                    type="button"
+                                    onClick={cancelEditingPlan}
+                                    className="px-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-bold rounded-lg transition cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {annuityPlans.filter(p => p.clubId === currentUser?.clubId).length > 0 && (
+                              <div className="space-y-1.5 pt-1">
+                                {annuityPlans.filter(p => p.clubId === currentUser?.clubId).map(plan => (
+                                  <div key={plan.id} className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 gap-2">
+                                    <span className="text-[11px] font-semibold text-slate-700 truncate">{plan.name} — R$ {plan.price.toFixed(2)}</span>
+                                    <div className="flex gap-2 shrink-0">
+                                      <button type="button" onClick={() => startEditingPlan(plan)} className="text-[10px] font-bold text-blue-600 hover:text-blue-800 cursor-pointer">Editar</button>
+                                      <button type="button" onClick={() => handleDeletePlan(plan.id, plan.name)} className="text-[10px] font-bold text-rose-600 hover:text-rose-800 cursor-pointer">Excluir</button>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4. Contato */}
+                  <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
+                    <h4 className="font-bold text-xs text-slate-700">Contato</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <MemberField
+                        label="Celular / WhatsApp"
+                        type="tel"
+                        value={createMemberForm.phone}
+                        onChange={v => setCreateMemberForm({ ...createMemberForm, phone: v })}
+                        placeholder="(00) 90000-0000"
+                      />
+                    </div>
+                  </div>
+
+                  {/* 5. Endereço */}
+                  <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
+                    <h4 className="font-bold text-xs text-slate-700">Endereço</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <MemberField label="CEP" value={createMemberForm.cep} onChange={v => setCreateMemberForm({ ...createMemberForm, cep: v })} />
+                      <MemberField label="Endereço" value={createMemberForm.address} onChange={v => setCreateMemberForm({ ...createMemberForm, address: v })} />
+                      <MemberField label="Número" value={createMemberForm.addressNumber} onChange={v => setCreateMemberForm({ ...createMemberForm, addressNumber: v })} />
+                      <MemberField label="Complemento" value={createMemberForm.complement} onChange={v => setCreateMemberForm({ ...createMemberForm, complement: v })} />
+                      <MemberField label="Bairro" value={createMemberForm.neighborhood} onChange={v => setCreateMemberForm({ ...createMemberForm, neighborhood: v })} />
+                      <MemberField label="Cidade" value={createMemberForm.city} onChange={v => setCreateMemberForm({ ...createMemberForm, city: v })} />
+                      <MemberField label="Estado" value={createMemberForm.state} onChange={v => setCreateMemberForm({ ...createMemberForm, state: v })} />
+                    </div>
+                  </div>
+
+                  {/* 6. Documentos (Opcional) */}
+                  <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
+                    <h4 className="font-bold text-xs text-slate-700">Documentos (PDF/JPG/PNG até 1MB — opcional)</h4>
+                    {createMemberDocError && (
+                      <div className="bg-red-50 text-red-700 p-2.5 rounded-lg text-[11px] font-semibold">{createMemberDocError}</div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="sm:col-span-2 space-y-1">
+                        <label className="text-[10px] font-bold text-slate-500 uppercase block">RG ou CNH</label>
+                        <input
+                          type="file"
+                          accept="application/pdf,image/jpeg,image/png"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            if (f && f.size > 1024 * 1024) {
+                              setCreateMemberDocError('Arquivo maior que 1MB.');
+                              e.target.value = '';
+                              return;
+                            }
+                            setCreateMemberDocError('');
+                            setCreateMemberDocs(prev => ({ ...prev, rg_cnh: f }));
+                          }}
+                          className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                        />
+                        {createMemberDocs.rg_cnh && (
+                          <p className="text-[11px] text-emerald-700 font-semibold">Selecionado: {createMemberDocs.rg_cnh.name}</p>
+                        )}
+                      </div>
+                      {createMemberForm.isCac && (
+                        <>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase block">CR</label>
+                            <input
+                              type="file"
+                              accept="application/pdf,image/jpeg,image/png"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] || null;
+                                if (f && f.size > 1024 * 1024) {
+                                  setCreateMemberDocError('Arquivo maior que 1MB.');
+                                  e.target.value = '';
+                                  return;
+                                }
+                                setCreateMemberDocError('');
+                                setCreateMemberDocs(prev => ({ ...prev, cr: f }));
+                              }}
+                              className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                            />
+                            {createMemberDocs.cr && (
+                              <p className="text-[11px] text-emerald-700 font-semibold">Selecionado: {createMemberDocs.cr.name}</p>
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[10px] font-bold text-slate-500 uppercase block">Declaração de filiação</label>
+                            <input
+                              type="file"
+                              accept="application/pdf,image/jpeg,image/png"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] || null;
+                                if (f && f.size > 1024 * 1024) {
+                                  setCreateMemberDocError('Arquivo maior que 1MB.');
+                                  e.target.value = '';
+                                  return;
+                                }
+                                setCreateMemberDocError('');
+                                setCreateMemberDocs(prev => ({ ...prev, declaracao_filiacao: f }));
+                              }}
+                              className="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+                            />
+                            {createMemberDocs.declaracao_filiacao && (
+                              <p className="text-[11px] text-emerald-700 font-semibold">Selecionado: {createMemberDocs.declaracao_filiacao.name}</p>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateMemberForm(false)}
+                      disabled={creatingMember}
+                      className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
                     <button
                       type="submit"
                       disabled={creatingMember}
@@ -12067,7 +12523,7 @@ export default function AdminPanel({
                     </button>
                   </div>
                 </form>
-              )}
+              ) : null}
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-xs">
@@ -12217,7 +12673,17 @@ export default function AdminPanel({
                           </span>
                           <button
                             type="button"
+                            onClick={() => { setResetAthleteTarget(m); setResetAthletePassword(''); setResetAthleteError(''); setResetCopied(false); }}
+                            className="flex items-center gap-1.5 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-[11px] px-3 py-1.5 rounded-lg transition cursor-pointer shadow-xs active:scale-95"
+                            title="Gerar uma nova senha de acesso para este atleta"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-amber-600" />
+                            Nova senha
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
+                              setShowCreateMemberForm(false);
                               setSelectedMemberId(m.id);
                               document.getElementById('member-edit-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                             }}
@@ -13180,73 +13646,7 @@ export default function AdminPanel({
               </div>
             )}
 
-            {/* Modal de Nova Senha do Atleta */}
-            {resetAthleteTarget && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-                <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md overflow-hidden shadow-2xl text-slate-800 flex flex-col text-left">
-                  <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/50">
-                    <div>
-                      <h4 className="font-display font-bold text-slate-900 text-base">Nova senha de acesso</h4>
-                      <p className="text-xs text-slate-400">{resetAthleteTarget.fullName}</p>
-                    </div>
-                    <button onClick={closeResetAthlete} className="text-slate-400 hover:text-slate-600 p-1">
-                      <X className="w-5 h-5" />
-                    </button>
-                  </div>
-                  <div className="p-6 space-y-4">
-                    {resetAthletePassword ? (
-                      <>
-                        <p className="text-xs text-slate-600">
-                          Nova senha gerada. Anote ou copie agora — ela <strong>não será exibida novamente</strong> e a senha anterior deixou de funcionar.
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <code className="flex-1 bg-slate-100 border border-slate-200 rounded-xl p-3 text-base font-mono font-bold tracking-wider text-slate-900 select-all">
-                            {resetAthletePassword}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try { await navigator.clipboard.writeText(resetAthletePassword); setResetCopied(true); } catch { /* sem permissão de área de transferência */ }
-                            }}
-                            className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-3 rounded-xl font-bold transition cursor-pointer"
-                          >
-                            <Copy className="w-4 h-4" />
-                            {resetCopied ? 'Copiada' : 'Copiar'}
-                          </button>
-                        </div>
-                        <p className="text-[11px] text-slate-500">O login do atleta continua sendo o CPF dele.</p>
-                      </>
-                    ) : (
-                      <p className="text-sm text-slate-700">
-                        Gerar uma nova senha de acesso para <strong>{resetAthleteTarget.fullName}</strong>? A senha atual deixará de funcionar.
-                      </p>
-                    )}
-                    {resetAthleteError && (
-                      <div className="bg-red-50 text-red-700 p-3 rounded-xl text-xs font-semibold">{resetAthleteError}</div>
-                    )}
-                  </div>
-                  <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/50">
-                    <button
-                      type="button"
-                      onClick={closeResetAthlete}
-                      className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
-                    >
-                      {resetAthletePassword ? 'Fechar' : 'Cancelar'}
-                    </button>
-                    {!resetAthletePassword && (
-                      <button
-                        type="button"
-                        onClick={generateAthletePassword}
-                        disabled={resettingAthlete}
-                        className="bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs px-6 py-2.5 rounded-xl font-bold transition cursor-pointer"
-                      >
-                        {resettingAthlete ? 'Gerando...' : 'Gerar nova senha'}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Modal de Nova Senha do Atleta agora é global (renderizado no topo do AdminPanel) para atender tanto "Novo Atleta" quanto "Cadastrar Membros" */}
 
             {/* Modal de Edição do Atleta — formulário único com todos os dados */}
             {editingAthlete && (
@@ -16719,6 +17119,76 @@ export default function AdminPanel({
           {mainTab === 'plataforma' && canSeePlataforma && renderPlataformaContent()}
           {mainTab === 'master' && currentUser?.role === 'master_admin' && renderMasterContent()}
         </div>
+
+      {/* Modal de Nova Senha do Atleta — global, acionável tanto em
+          Gerenciamento Plataforma > Novo Atleta quanto em
+          Gerenciamento Clube > Cadastrar Membros */}
+      {resetAthleteTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md overflow-hidden shadow-2xl text-slate-800 flex flex-col text-left">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50/50">
+              <div>
+                <h4 className="font-display font-bold text-slate-900 text-base">Nova senha de acesso</h4>
+                <p className="text-xs text-slate-400">{resetAthleteTarget.fullName}</p>
+              </div>
+              <button onClick={closeResetAthlete} className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              {resetAthletePassword ? (
+                <>
+                  <p className="text-xs text-slate-600">
+                    Nova senha gerada. Anote ou copie agora — ela <strong>não será exibida novamente</strong> e a senha anterior deixou de funcionar.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 bg-slate-100 border border-slate-200 rounded-xl p-3 text-base font-mono font-bold tracking-wider text-slate-900 select-all">
+                      {resetAthletePassword}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try { await navigator.clipboard.writeText(resetAthletePassword); setResetCopied(true); } catch { /* sem permissão de área de transferência */ }
+                      }}
+                      className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-3 rounded-xl font-bold transition cursor-pointer"
+                    >
+                      <Copy className="w-4 h-4" />
+                      {resetCopied ? 'Copiada' : 'Copiar'}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-500">O login do atleta continua sendo o CPF dele.</p>
+                </>
+              ) : (
+                <p className="text-sm text-slate-700">
+                  Gerar uma nova senha de acesso para <strong>{resetAthleteTarget.fullName}</strong>? A senha atual deixará de funcionar.
+                </p>
+              )}
+              {resetAthleteError && (
+                <div className="bg-red-50 text-red-700 p-3 rounded-xl text-xs font-semibold">{resetAthleteError}</div>
+              )}
+            </div>
+            <div className="flex justify-end gap-3 px-6 py-4 border-t border-slate-100 bg-slate-50/50">
+              <button
+                type="button"
+                onClick={closeResetAthlete}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold hover:bg-slate-50 transition cursor-pointer"
+              >
+                {resetAthletePassword ? 'Fechar' : 'Cancelar'}
+              </button>
+              {!resetAthletePassword && (
+                <button
+                  type="button"
+                  onClick={generateAthletePassword}
+                  disabled={resettingAthlete}
+                  className="bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs px-6 py-2.5 rounded-xl font-bold transition cursor-pointer"
+                >
+                  {resettingAthlete ? 'Gerando...' : 'Gerar nova senha'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal de Ativação de Tenant (multi-tenancy) — global, acionável tanto
           em Gerenciamento Plataforma > Novo Clube quanto em Administrador

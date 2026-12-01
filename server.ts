@@ -2219,14 +2219,14 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 // 1a2. Club-admin-initiated member registration ("Cadastrar Membros" in Painel
-// Diretor) — creates the account with the minimum fields needed for a working
-// CPF+senha login, without logging the admin in as the new member. The rest
-// of the profile (RG, endereço, documentos) is completed afterwards through
-// PATCH /api/admin/members/:id/profile, same section-by-section flow as
-// "Meu Cadastro".
+// Diretor) — creates the account and optionally saves all full profile fields
+// (Dados Cadastrais, Validades/Anuidade, Contato, Endereço) in a single atomic
+// transaction, without logging the admin in as the new member. Any remaining
+// fields or documents can still be edited afterwards via
+// PATCH /api/admin/members/:id/profile.
 app.post('/api/admin/members', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  const { fullName, cpf, email, password, clubId: bodyClubId } = req.body;
+  const { fullName, cpf, email, password, clubId: bodyClubId, ...extraProfileFields } = req.body;
 
   // Master admin pode cadastrar um atleta em qualquer clube da plataforma
   // (tela "Novo Atleta" em Gerenciamento Plataforma); demais admins só no
@@ -2255,6 +2255,15 @@ app.post('/api/admin/members', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Já existe um cadastro com este CPF.' });
   }
 
+  const cleanEmail = String(email).trim().toLowerCase();
+  const existingEmailRes = await pool.query(
+    `SELECT 1 FROM users WHERE LOWER(email) = $1`,
+    [cleanEmail]
+  );
+  if (existingEmailRes.rows.length > 0) {
+    return res.status(400).json({ error: 'Já existe um cadastro com este e-mail.' });
+  }
+
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -2263,8 +2272,40 @@ app.post('/api/admin/members', requireAdmin, async (req, res) => {
     await client.query(
       `INSERT INTO users (id, email, username, full_name, avatar_url, bio, is_club_member, member_since, role, has_paid_signature, club_id, is_profile_complete, cpf, password_hash)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-      [userId, email, username, fullName, DEFAULT_AVATAR, 'Atleta G&G Competições.', true, new Date().toISOString().split('T')[0], 'member', false, targetClubId, false, cpf, hashPassword(password)]
+      [userId, cleanEmail, username, String(fullName).trim(), DEFAULT_AVATAR, 'Atleta G&G Competições.', true, new Date().toISOString().split('T')[0], 'member', false, targetClubId, false, cpf, hashPassword(password)]
     );
+
+    // Persiste os demais campos do cadastro completo quando enviados no mesmo submit
+    const profilePayload: Record<string, unknown> = { ...extraProfileFields };
+    if (profilePayload.isCac === false) {
+      profilePayload.crNumber = null;
+      profilePayload.crValidity = null;
+      profilePayload.militaryRegion = null;
+      profilePayload.clubAffiliationDate = null;
+    }
+    if (typeof profilePayload.signatureExpiry === 'string' && profilePayload.signatureExpiry.trim() !== '') {
+      profilePayload.hasPaidSignature = true;
+    }
+    const extraUpdates: string[] = [];
+    const extraValues: unknown[] = [];
+    for (const [key, column] of Object.entries(ADMIN_MEMBER_PROFILE_COLUMNS)) {
+      if (key === 'fullName') continue;
+      if (Object.prototype.hasOwnProperty.call(profilePayload, key)) {
+        const rawVal = profilePayload[key];
+        const normalizedVal = typeof rawVal === 'string' ? (rawVal.trim() === '' ? null : rawVal.trim()) : (rawVal ?? null);
+        extraUpdates.push(`${column} = $${extraUpdates.length + 1}`);
+        extraValues.push(normalizedVal);
+      }
+    }
+    if (extraUpdates.length > 0) {
+      extraValues.push(userId);
+      await client.query(
+        `UPDATE users SET ${extraUpdates.join(', ')} WHERE id = $${extraValues.length}`,
+        extraValues
+      );
+    }
+    await recomputeUserProfileComplete(client, userId);
+
     await client.query('COMMIT');
 
     const fullUserRes = await pool.query(
@@ -3153,11 +3194,41 @@ app.delete('/api/admin/athletes/:id', requireFranchiseAdmin, async (req, res) =>
 
 // Gera uma nova senha de acesso aleatória para o atleta e a devolve uma única
 // vez ao gestor (não fica guardada em texto — só o hash).
-app.post('/api/admin/athletes/:id/reset-password', requireFranchiseAdmin, async (req, res) => {
+// Disponível tanto para gestores da franquia/master (Gerenciamento Plataforma > Novo Atleta)
+// quanto para administradores de clube (Gerenciamento Clube > Cadastrar Membros, restrito
+// estritamente aos membros vinculados ao próprio clube).
+app.post('/api/admin/athletes/:id/reset-password', requireAdmin, async (req, res) => {
   try {
     const currentUser = (req as any).user as User;
-    const target = await loadManageableAthlete(currentUser, req.params.id);
-    if (!target.row) return res.status(target.status!).json({ error: target.error });
+    const isFranchiseAdmin = await isFranchiseRootAdmin(currentUser);
+
+    const r = await pool.query('SELECT id, full_name, role, club_id FROM users WHERE id = $1', [req.params.id]);
+    if (r.rows.length === 0) return res.status(404).json({ error: 'Atleta não encontrado.' });
+    const row = r.rows[0];
+    if (row.role !== 'member') return res.status(403).json({ error: 'Só é possível gerenciar contas de atleta por aqui.' });
+    if (row.id === currentUser.id) return res.status(403).json({ error: 'Você não pode executar esta ação na sua própria conta.' });
+
+    if (currentUser.role !== 'master_admin') {
+      if (isFranchiseAdmin) {
+        const franchiseId = await getFranchiseClubId(currentUser.clubId || DEFAULT_TENANT_ID);
+        const franchiseRow = await pool.query('SELECT * FROM clubs WHERE id = $1', [franchiseId]);
+        const visible = franchiseRow.rows[0] ? await getVisibleClubIds(mapClub(franchiseRow.rows[0])) : [franchiseId];
+        const isLegacyDefaultTenant = franchiseId === DEFAULT_TENANT_ID && !row.club_id;
+        if (!isLegacyDefaultTenant && (!row.club_id || !visible.includes(row.club_id))) {
+          return res.status(403).json({ error: 'Este atleta não pertence à sua rede de clubes.' });
+        }
+      } else {
+        const isMemberOfMyClub = Boolean(
+          currentUser.clubId && (
+            row.club_id === currentUser.clubId ||
+            (currentUser.clubId === DEFAULT_TENANT_ID && !row.club_id)
+          )
+        );
+        if (!isMemberOfMyClub) {
+          return res.status(403).json({ error: 'Este membro não pertence ao seu clube.' });
+        }
+      }
+    }
 
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
     const bytes = crypto.randomBytes(10);

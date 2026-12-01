@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(results): sincroniza shooter_name do atleta 5765 e prioriza users.full_name em scores/rankings` |
-| Data/hora | 2026-12-01T10:18:00-03:00 |
+| Mensagem | `feat(members): adicionar gerar nova senha e formulario completo recolhivel em Cadastrar Membros` |
+| Data/hora | 2026-12-01T10:36:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,20 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Gerar Nova Senha e Formulário Completo Recolhível em Gerenciamento Clube > Cadastrar Membros (`AdminPanel.tsx`, `App.tsx`, `server.ts`)**:
+  - **Solicitação do Usuário**:
+    1. Adicionar a funcionalidade de gerar nova senha (já existente em `Gerenciamento Plataforma > Novo Atleta`) para `Gerenciamento Clube > Cadastrar Membros`.
+    2. Deixar recolhido por padrão o cadastro de novo membro em `Gerenciamento Clube > Cadastrar Membros` e, quando acionado, exibir o formulário completo de cadastro com todas as informações.
+  - **Solução Implementada**:
+    1. **Backend (`server.ts`)**:
+       - `POST /api/admin/athletes/:id/reset-password` alterado de `requireFranchiseAdmin` para `requireAdmin`. Mantém permissão de rede para `master_admin` e gestores da franquia, e libera para `club_admin` exclusivamente para membros (`role === 'member'`) vinculados ao seu próprio clube (retornando HTTP 403 para atletas de outros clubes ou contas administrativas).
+       - `POST /api/admin/members` estendido para persistir atomicamente todos os campos permitidos em `ADMIN_MEMBER_PROFILE_COLUMNS` (Dados Cadastrais, CAC/CR, Validades/Anuidade, Contato, Endereço) na mesma transação do `INSERT`, recalcular `is_profile_complete` e validar duplicidade de e-mail retornando HTTP 400 amigável.
+    2. **Frontend (`AdminPanel.tsx`, `App.tsx`)**:
+       - Movido o modal global `Nova senha de acesso` (`resetAthleteTarget`) para o nível raiz do `AdminPanel` para atender simultaneamente `Novo Atleta` e `Cadastrar Membros`.
+       - Adicionado o botão `Nova senha` (com ícone `KeyRound`) em cada linha da lista `Membros do Clube` e na barra superior de edição do membro (`selectedMember`), enviando também `Authorization: Bearer <token>` em `generateAthletePassword`.
+       - Em `Cadastrar Membros`, o card de cadastro de novo membro agora inicia recolhido (`showCreateMemberForm = false`) com botão `+ Novo Membro`. Ao expandir, exibe o formulário completo em seções organizadas (Acesso e Login, Dados Cadastrais com toggle CAC/CR, Validades & Plano de Anuidade com gerenciador de planos do clube sem `<form>` aninhado, Contato, Endereço e upload opcional de Documentos pós-criação), respeitando a decisão anterior de não exibir campos removidos (`RG` e `Vencimento Guia de Trânsito` do atleta).
+  - **O que NÃO fazer no futuro**: Não afrouxar o escopo de clube no `POST /api/admin/athletes/:id/reset-password` para clubes filiados nem aninhar `<form>` dentro de `<form>` no gerenciador inline de planos de anuidade.
 
 - **Sincronização de `stage_scores.shooter_name` e Priorização de `users.full_name` em Resultados/Rankings (`src/db.ts`, `server.ts`)**:
   - **Problema**: Após a migração `user_legacy_5775 → user_legacy_5765`, todas as 45 inscrições (30 de 2025 + 15 de 2026) constavam vinculadas corretamente a `user_legacy_5765`, mas a coluna desnormalizada `stage_scores.shooter_name` ainda guardava o nome antigo invertido (`Joseph Brasileiro dos Santos Glaucio`), exibido nos endpoints `/api/scores`, `/api/rankings` e `/api/feed/ranking-highlights`.
