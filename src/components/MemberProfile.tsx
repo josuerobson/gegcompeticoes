@@ -11,7 +11,7 @@ import ClaimWeaponModal from './ClaimWeaponModal';
 import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, isWeaponLinkedToAthlete, isWeaponClaimable } from '../utils/textSearch';
 import { annuityStatus, ANNUITY_STATUS_LABELS } from '../utils/financeReports';
 import { downloadPdfFromElement, downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
-import { getLocalSaoPauloDateTime, formatDisplayDateTime, getDaysUntilDate } from '../utils/dateUtils';
+import { getLocalSaoPauloDateTime, formatDisplayDate, formatDisplayDateTime, getDaysUntilDate } from '../utils/dateUtils';
 import { formatExitAndDuration } from '../utils/habitualitiesExport';
 import {
   ShieldCheck, HelpCircle, Activity, Award, Grid, Target, CheckCircle2, XCircle, MapPin,
@@ -783,7 +783,7 @@ export default function MemberProfile({
       .replace(/{CPF_ATLETA}/g, selectedUser.cpf || '000.000.000-00')
       .replace(/{RG_ATLETA}/g, selectedUser.rg || '00.000.000-0')
       .replace(/{CR_ATLETA}/g, selectedUser.crNumber || '123456')
-      .replace(/{DATA_VALIDADE}/g, selectedUser.signatureExpiry ? new Date(selectedUser.signatureExpiry).toLocaleDateString('pt-BR') : '31/12/2026')
+      .replace(/{DATA_VALIDADE}/g, selectedUser.signatureExpiry ? formatDisplayDate(selectedUser.signatureExpiry, '31/12/2026') : '31/12/2026')
       .replace(/{CADASTRO_NUMERO}/g, selectedUser.id.slice(-5).toUpperCase() || '00123')
       .replace(/{NOME_CLUBE}/g, (userClub?.name || 'G&G CLUBE DE TIRO').toUpperCase())
       .replace(/{CIDADE}/g, (selectedUser.city || userClub?.city || 'SANTA LUZIA').toUpperCase())
@@ -947,7 +947,7 @@ export default function MemberProfile({
           <div className="bg-white rounded-md px-1 py-0.5 border border-slate-200 min-w-0">
             <span className="text-[5.5px] font-extrabold text-blue-900 uppercase block tracking-tighter leading-none">VALIDADE:</span>
             <span className="text-[7px] font-bold text-slate-900 font-mono truncate block leading-tight">
-              {selectedUser.signatureExpiry ? new Date(selectedUser.signatureExpiry).toLocaleDateString('pt-BR') : '31/12/2026'}
+              {selectedUser.signatureExpiry ? formatDisplayDate(selectedUser.signatureExpiry, '31/12/2026') : '31/12/2026'}
             </span>
           </div>
         </div>
@@ -4115,7 +4115,7 @@ export default function MemberProfile({
                     fullName: selectedUser.fullName,
                     crNumber: selectedUser.crNumber || 'Emitindo...',
                     regId: `GG-MEM-${selectedUser.id.slice(0, 6).toUpperCase()}`,
-                    valDate: selectedUser.signatureExpiry ? new Date(selectedUser.signatureExpiry).toLocaleDateString() : '01/02/2027'
+                    valDate: selectedUser.signatureExpiry ? formatDisplayDate(selectedUser.signatureExpiry, '01/02/2027') : '01/02/2027'
                   });
                   setPrintMode('club_card');
                 }}

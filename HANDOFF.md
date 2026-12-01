@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(financeiro): exibir "Devido à G&G Competições" em Gerenciamento Clube > Financeiro` |
-| Data/hora | 2026-12-01T12:21:00-03:00 |
+| Mensagem | `fix(dates): corrigir exibicao de datas YYYY-MM-DD com deslocamento de -1 dia (UTC-3)` |
+| Data/hora | 2026-12-01T16:35:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Correção Universal de Deslocamento de -1 Dia em Datas Puras `YYYY-MM-DD` (`src/utils/dateUtils.ts`, `AdminPanel.tsx`, `ChampionshipsView.tsx`, `CompetitionResultsViewer.tsx`, `ClubCertificatesViewer.tsx`, `MemberProfile.tsx`, `server.ts`)**:
+  - **Problema**: Etapas cadastradas com início `01/12/2026` e encerramento `27/12/2026` apareciam corretas na tela de edição (`<input type="date">`), mas eram exibidas como `30/11/2026` e `26/12/2026` na listagem de Etapas Cadastradas, na tela pública de Campeonatos (afetando todas as etapas de 1ª a 10ª), Resultados e demais telas.
+  - **Causa Raiz**: As tabelas `stages` (`date`, `end_date`), `championships` (`start_date`, `end_date`) e demais datas puras gravam corretamente strings ISO `YYYY-MM-DD` em colunas `TEXT` no PostgreSQL (100% dos registros estavam salvos corretamente no banco). Porém, ao renderizar com `new Date('2026-12-01').toLocaleDateString('pt-BR')`, o padrão ECMAScript interpreta datas ISO puras como meia-noite UTC (`2026-12-01T00:00:00.000Z`); no fuso de Brasília (`America/Sao_Paulo`, UTC-3), isso recua 3 horas para `30/11/2026 às 21:00`, exibindo sempre o dia anterior (e fazendo `2026-01-01` virar ano `2025` em `getFullYear()`).
+  - **Solução Implementada**:
+    1. Criados `formatDisplayDate(val, fallback)` e `getDateYear(val)` em `src/utils/dateUtils.ts`, que extraem dia/mês/ano diretamente de strings `YYYY-MM-DD` (e ISO sem timezone) sem passar por `new Date()`, mantendo conversão explícita em `America/Sao_Paulo` para timestamps completos com `Z`/offset (`createdAt`, `checkinAt`, `registeredAt`).
+    2. Aplicado `formatDisplayDate` / `getDateYear` em todas as telas de etapas, campeonatos, IDSC, multicampeonatos, resultados (`CompetitionResultsViewer.tsx`), certificados (`ClubCertificatesViewer.tsx`), financeiro, munições, cessão de arma, carteirinha (`MemberProfile.tsx`) e validação pública de carteirinha (`server.ts`).
+    3. Nenhuma alteração foi feita no banco de dados — todas as competições existentes passam a exibir a data real já gravada no PostgreSQL.
+  - **O que NÃO fazer no futuro**: Nunca formatar datas puras `YYYY-MM-DD` usando `new Date(str).toLocaleDateString(...)` nem extrair ano com `new Date(str).getFullYear()`. Usar sempre `formatDisplayDate` e `getDateYear` de `src/utils/dateUtils.ts`.
 
 - **Exibição de "Devido à G&G Competições" em Gerenciamento Clube > Financeiro (`AdminPanel.tsx`)**:
   - **Solicitação do Usuário**: Em `Painel Diretor > Gerenciamento Clube > Financeiro`, alterar o texto onde exibia `"Devido a Clube de Tiro e Caça Aranãs"` para `"Devido à G&G Competições"`.

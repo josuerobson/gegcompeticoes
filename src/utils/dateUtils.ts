@@ -137,6 +137,99 @@ export function formatDisplayDateTime(val?: string | Date | null): string {
 }
 
 /**
+ * Formata uma data pura (YYYY-MM-DD) ou timestamp (ISO/Date) para exibição em português (DD/MM/AAAA)
+ * SEM sofrer deslocamento de fuso horário (-1 dia) quando a string é apenas data ISO (ex: "2026-12-01").
+ *
+ * Por padrão do ECMAScript, `new Date("2026-12-01")` é interpretado como meia-noite UTC
+ * (2026-12-01T00:00:00.000Z), que em America/Sao_Paulo (UTC-3) retrocede para 30/11/2026 21:00.
+ * Esta função extrai dia/mês/ano diretamente quando não há fuso/horário, preservando a data exata cadastrada.
+ */
+export function formatDisplayDate(val?: string | Date | null, fallback = ''): string {
+  if (!val) return fallback;
+  if (val instanceof Date) {
+    if (isNaN(val.getTime())) return fallback;
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: SAO_PAULO_TZ,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(val);
+  }
+
+  const str = String(val).trim();
+  if (!str) return fallback;
+
+  // Data pura ISO YYYY-MM-DD (sem horário/fuso): não passar por new Date() para evitar UTC-3 = dia anterior
+  const isoDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDateOnly) {
+    const [, y, m, d] = isoDateOnly;
+    return `${d}/${m}/${y}`;
+  }
+
+  // Já está no padrão BR DD/MM/YYYY (com ou sem horário após espaço)
+  const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s|$)/);
+  if (brMatch) {
+    const [, d, m, y] = brMatch;
+    return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
+  }
+
+  // ISO com horário explícito mas SEM timezone (ex: "2026-12-01T14:30:00" ou "2026-12-01 14:30:00")
+  const hasExplicitTz = /[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(str) && /(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(str);
+  if (!hasExplicitTz) {
+    const isoNoTz = str.match(/^(\d{4})-(\d{2})-(\d{2})[T\s]/);
+    if (isoNoTz) {
+      const [, y, m, d] = isoNoTz;
+      return `${d}/${m}/${y}`;
+    }
+  }
+
+  // Timestamp completo com Z ou offset explícito (ex: created_at, checkin_at, registered_at)
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: SAO_PAULO_TZ,
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(parsed);
+  }
+
+  return str;
+}
+
+/**
+ * Extrai o ano (4 dígitos) de uma data pura (YYYY-MM-DD) ou timestamp sem sofrer
+ * deslocamento de fuso horário (evita que "2026-01-01" vire 2025 em UTC-3).
+ */
+export function getDateYear(val?: string | Date | null): number | null {
+  if (!val) return null;
+  if (typeof val === 'string') {
+    const str = val.trim();
+    const isoDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoDateOnly) {
+      return Number(isoDateOnly[1]);
+    }
+    const hasExplicitTz = /[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(str) && /(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(str);
+    const isoNoTz = !hasExplicitTz ? str.match(/^(\d{4})-(\d{2})-(\d{2})[T\s]/) : null;
+    if (isoNoTz) {
+      return Number(isoNoTz[1]);
+    }
+    const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (brMatch) {
+      return Number(brMatch[3]);
+    }
+  }
+  const d = val instanceof Date ? val : new Date(val);
+  if (isNaN(d.getTime())) return null;
+  const yearStr = new Intl.DateTimeFormat('en-US', {
+    timeZone: SAO_PAULO_TZ,
+    year: 'numeric',
+  }).format(d);
+  const y = Number(yearStr);
+  return isNaN(y) ? null : y;
+}
+
+/**
  * Calcula a quantidade de dias restantes até uma determinada data (positiva no futuro, negativa se vencida, 0 se hoje).
  */
 export function getDaysUntilDate(dateStr?: string | Date | null): number | null {

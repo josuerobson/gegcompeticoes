@@ -9,7 +9,7 @@ import ValidarTreinamentosPanel from './ValidarTreinamentosPanel';
 import ValidarCheckinsPanel from './ValidarCheckinsPanel';
 import { SicoobPixManager } from './SicoobPixManager';
 import { downloadPdfFromElement } from '../utils/pdfDownloader';
-import { getLocalSaoPauloDateTime, getLocalSaoPauloDate, getLocalSaoPauloTime, formatDisplayDateTime } from '../utils/dateUtils';
+import { getLocalSaoPauloDateTime, getLocalSaoPauloDate, getLocalSaoPauloTime, formatDisplayDate, formatDisplayDateTime } from '../utils/dateUtils';
 import { MercadoPagoManager } from './MercadoPagoManager';
 import { PixPaymentModal } from './PixPaymentModal';
 import ClaimWeaponModal from './ClaimWeaponModal';
@@ -4005,11 +4005,7 @@ function CadastrarResultadosPanel({
     return list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [currentChamp?.modalities, modalities, registrations]);
 
-  const formatDisplayDate = (d?: string) => {
-    if (!d) return '';
-    const parsed = new Date(d.length === 10 ? `${d}T12:00:00` : d);
-    return isNaN(parsed.getTime()) ? d : parsed.toLocaleDateString('pt-BR');
-  };
+  // formatDisplayDate importado de ../utils/dateUtils (evita deslocamento -1 dia em YYYY-MM-DD)
 
   const stageCards = React.useMemo(() => {
     const champMap = new Map((championships || []).map(c => [c.id, c]));
@@ -7617,7 +7613,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                       <div>
                         <span className="font-bold text-slate-900">{inv.invoiceNumber ? `NF Nº ${inv.invoiceNumber}` : 'Sem nº de NF'}</span>
                         <span className="text-slate-500 ml-2">• Fornecedor: {inv.supplier || 'Não informado'}</span>
-                        <span className="text-slate-400 ml-2 font-mono">• {new Date(inv.date).toLocaleDateString('pt-BR')}</span>
+                        <span className="text-slate-400 ml-2 font-mono">• {formatDisplayDate(inv.date)}</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="font-bold font-mono text-emerald-600">R$ {inv.totalAmount.toFixed(2)}</span>
@@ -7854,7 +7850,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                   <div key={p.id} className="py-2.5 flex justify-between items-center">
                     <div>
                       <span className="font-bold text-slate-900">{p.caliber}</span>
-                      <span className="text-slate-400 ml-2 font-mono">• Data: {new Date(p.date).toLocaleDateString('pt-BR')}</span>
+                      <span className="text-slate-400 ml-2 font-mono">• Data: {formatDisplayDate(p.date)}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="font-bold font-mono text-emerald-600">+{p.quantity} un produzidas</span>
@@ -7984,7 +7980,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                       <div key={r.id} className="py-2.5 flex justify-between items-center">
                         <div>
                           <span className="font-bold text-slate-900">{r.caliber}</span>
-                          <span className="text-slate-400 ml-2 font-mono">• Data: {new Date(r.date).toLocaleDateString('pt-BR')}</span>
+                          <span className="text-slate-400 ml-2 font-mono">• Data: {formatDisplayDate(r.date)}</span>
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="font-bold font-mono text-blue-600">+{r.quantity} un</span>
@@ -8245,7 +8241,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                       <div>
                         <span className="font-bold text-slate-900 text-sm">{al.athleteName}</span>
                         <span className="text-slate-500 ml-2 font-mono">({al.athleteCpf || 'Sem CPF'})</span>
-                        <span className="text-slate-400 ml-2 font-mono">• Data: {new Date(al.date).toLocaleDateString('pt-BR')}</span>
+                        <span className="text-slate-400 ml-2 font-mono">• Data: {formatDisplayDate(al.date)}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -8598,7 +8594,7 @@ function MultiChampionshipsManager({ championships, stages, multiChampionships =
                                 <span>{s.title || `Etapa ${s.stageNum}`}</span>
                               </div>
                               <span className="text-[10px] text-slate-500 font-medium">
-                                {s.date ? s.date.split('T')[0] : ''}
+                                {s.date ? formatDisplayDate(s.date) : ''}
                               </span>
                             </label>
                           );
@@ -8647,7 +8643,7 @@ function MultiChampionshipsManager({ championships, stages, multiChampionships =
                               </div>
                               <div className="flex items-center gap-1 text-[11px] text-blue-700 font-semibold mt-0.5">
                                 <Calendar className="w-3 h-3 text-blue-500 shrink-0" />
-                                <span>{s?.title || `Etapa`} {s?.date ? `(${s.date.split('T')[0]})` : ''}</span>
+                                <span>{s?.title || `Etapa`} {s?.date ? `(${formatDisplayDate(s.date)})` : ''}</span>
                               </div>
                             </div>
                             <button
@@ -11198,7 +11194,7 @@ export default function AdminPanel({
                           <span className="font-bold text-slate-800 block">{champ.title}</span>
                         </td>
                         <td className="py-3 px-2 font-mono text-slate-600">
-                          {new Date(champ.startDate).toLocaleDateString()} - {new Date(champ.endDate).toLocaleDateString()}
+                          {formatDisplayDate(champ.startDate)} - {formatDisplayDate(champ.endDate)}
                         </td>
                         <td className="py-3 px-2 text-center font-bold font-mono">{champ.stagesCount}</td>
                         <td className="py-3 px-2 text-center font-bold font-mono">
@@ -11637,7 +11633,7 @@ export default function AdminPanel({
                           <div className="flex items-center gap-2 pt-1">
                             <Layers className="w-3.5 h-3.5 text-slate-400" />
                             <h5 className="font-bold text-xs text-slate-800">Etapa {stage.stageNum} — {stage.title}</h5>
-                            <span className="text-[10px] text-slate-400 font-mono">{stage.date ? new Date(stage.date).toLocaleDateString() : ''}</span>
+                            <span className="text-[10px] text-slate-400 font-mono">{stage.date ? formatDisplayDate(stage.date) : ''}</span>
                           </div>
                           <div className="overflow-x-auto text-xs border border-slate-100 rounded-xl">
                             <table className="w-full text-left">
@@ -11679,7 +11675,7 @@ export default function AdminPanel({
                                       </td>
                                       <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">R$ {netValue(r).toFixed(2)}</td>
                                       <td className="py-2 px-3 text-right font-mono text-slate-400">
-                                        {new Date(isPaid ? (r.approvedAt || r.dataPagamento || r.registeredAt) : r.registeredAt).toLocaleDateString()}
+                                        {formatDisplayDate(isPaid ? (r.approvedAt || r.dataPagamento || r.registeredAt) : r.registeredAt)}
                                       </td>
                                     </tr>
                                   );
@@ -12993,11 +12989,11 @@ export default function AdminPanel({
                           <tbody>
                             <tr>
                               <td className="border border-slate-400 px-2 py-1 font-bold w-40">Data de Início</td>
-                              <td className="border border-slate-400 px-2 py-1">{new Date(cessaoSalva.startDate + 'T12:00:00').toLocaleDateString('pt-BR')}</td>
+                              <td className="border border-slate-400 px-2 py-1">{formatDisplayDate(cessaoSalva.startDate)}</td>
                             </tr>
                             <tr>
                               <td className="border border-slate-400 px-2 py-1 font-bold">Data de Término</td>
-                              <td className="border border-slate-400 px-2 py-1">{new Date(cessaoSalva.endDate + 'T12:00:00').toLocaleDateString('pt-BR')}</td>
+                              <td className="border border-slate-400 px-2 py-1">{formatDisplayDate(cessaoSalva.endDate)}</td>
                             </tr>
                           </tbody>
                         </table>
@@ -15021,7 +15017,7 @@ export default function AdminPanel({
                             </span>
                           </td>
                           <td className="py-3 px-2 font-mono text-slate-600">
-                            {new Date(champ.startDate).toLocaleDateString()} - {new Date(champ.endDate).toLocaleDateString()}
+                            {formatDisplayDate(champ.startDate)} - {formatDisplayDate(champ.endDate)}
                           </td>
                           <td className="py-3 px-2 text-center font-bold font-mono">{champ.stagesCount}</td>
                           <td className="py-3 px-2 text-center font-bold font-mono">
@@ -15288,8 +15284,8 @@ export default function AdminPanel({
                           <tr key={s.id} className="hover:bg-slate-50/50">
                             <td className="py-2.5 px-2.5 font-semibold">{championships.find(c => c.id === s.championshipId)?.title || s.championshipId}</td>
                             <td className="py-2.5 px-2.5">{s.title}</td>
-                            <td className="py-2.5 px-2.5 font-mono">{new Date(s.date).toLocaleDateString('pt-BR')}</td>
-                            <td className="py-2.5 px-2.5 font-mono">{s.endDate ? new Date(s.endDate).toLocaleDateString('pt-BR') : '-'}</td>
+                            <td className="py-2.5 px-2.5 font-mono">{formatDisplayDate(s.date)}</td>
+                            <td className="py-2.5 px-2.5 font-mono">{s.endDate ? formatDisplayDate(s.endDate) : '-'}</td>
                             <td className="py-2.5 px-2.5 text-center">{s.homologarResultado === 'sim' ? 'Sim' : 'Não'}</td>
                             <td className="py-2.5 px-2.5 text-center">{s.abertoParaResultados === 'sim' ? 'Sim' : 'Não'}</td>
                             <td className="py-2.5 px-2.5 text-center">{s.gerarCertificados === 'sim' ? 'Sim' : 'Não'}</td>

@@ -6,6 +6,7 @@ import { PixPaymentModal } from './PixPaymentModal';
 import ClaimWeaponModal from './ClaimWeaponModal';
 import { resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, isWeaponClaimable } from '../utils/textSearch';
 import { computeRevenueBreakdown, computeTodasEtapasPrize } from '../utils/championshipFinance';
+import { formatDisplayDate, getDateYear } from '../utils/dateUtils';
 
 interface ChampionshipsProps {
   championships: Championship[];
@@ -820,7 +821,7 @@ export default function ChampionshipsView({
                     return (
                       <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-4">
                         {champStages.map((stage) => {
-                          const stageDateStr = new Date(stage.date).toLocaleDateString('pt-BR');
+                          const stageDateStr = formatDisplayDate(stage.date);
                           return (
                             <div
                               key={stage.id}
@@ -872,11 +873,11 @@ export default function ChampionshipsView({
               </div>
             ) : (() => {
               const availableYears = Array.from(
-                new Set(championships.map(c => new Date(c.startDate).getFullYear()).filter(y => !isNaN(y)))
+                new Set(championships.map(c => getDateYear(c.startDate)).filter((y): y is number => y !== null))
               ).sort((a, b) => b - a);
               const yearFilteredChampionships = selectedYearFilter === 'todos'
                 ? championships
-                : championships.filter(c => new Date(c.startDate).getFullYear().toString() === selectedYearFilter);
+                : championships.filter(c => getDateYear(c.startDate)?.toString() === selectedYearFilter);
 
               return (
                 <div className="space-y-3 sm:space-y-4">
@@ -1061,7 +1062,7 @@ export default function ChampionshipsView({
                                         <div>
                                           <span>{ic?.title || 'Campeonato'}</span>
                                           <span className="block text-[11px] font-semibold text-blue-700">
-                                            {st?.title || 'Etapa'} {st?.date ? `(${st.date.split('T')[0]})` : ''}
+                                            {st?.title || 'Etapa'} {st?.date ? `(${formatDisplayDate(st.date)})` : ''}
                                           </span>
                                         </div>
                                       </div>
@@ -1163,7 +1164,7 @@ export default function ChampionshipsView({
                             {stage.title}
                             {stage.startDate && (
                               <span className="text-[10px] text-slate-400 font-mono normal-case">
-                                ({new Date(stage.startDate).toLocaleDateString('pt-BR')})
+                                ({formatDisplayDate(stage.startDate)})
                               </span>
                             )}
                           </h4>
@@ -1361,7 +1362,7 @@ export default function ChampionshipsView({
                         return userSex === stageSex.toLowerCase();
                       }).map(s => (
                         <option key={s.id} value={s.id}>
-                          {s.title} — {new Date(s.date).toLocaleDateString('pt-BR')} {s.sexo && s.sexo !== 'misto' ? `(${s.sexo === 'feminino' ? 'Feminino 👩' : 'Masculino 👨'})` : ''}
+                          {s.title} — {formatDisplayDate(s.date)} {s.sexo && s.sexo !== 'misto' ? `(${s.sexo === 'feminino' ? 'Feminino 👩' : 'Masculino 👨'})` : ''}
                         </option>
                       ))}
                     </select>
@@ -1920,7 +1921,7 @@ export default function ChampionshipsView({
                         {!hasMasculino && !hasFeminino && !hasMisto && <option value="all">Todas as etapas</option>}
                         {champStages.map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.title || `${s.stageNum}ª ETAPA`} ({new Date(s.date).toLocaleDateString('pt-BR')}) {s.sexo && s.sexo !== 'misto' ? `[${s.sexo === 'feminino' ? 'Feminino' : 'Masculino'}]` : ''}
+                            {s.title || `${s.stageNum}ª ETAPA`} ({formatDisplayDate(s.date)}) {s.sexo && s.sexo !== 'misto' ? `[${s.sexo === 'feminino' ? 'Feminino' : 'Masculino'}]` : ''}
                           </option>
                         ))}
                       </select>
@@ -2125,7 +2126,7 @@ export default function ChampionshipsView({
                             <div key={it.championshipId} className="flex justify-between items-center text-xs bg-white p-2 rounded-lg border border-blue-150 shadow-2xs">
                               <span className="font-bold text-slate-800 truncate pr-2">{c?.title || 'Campeonato'}</span>
                               <span className="text-[11px] font-semibold text-blue-700 shrink-0">
-                                {s?.title || 'Etapa'} {s?.date ? `(${s.date.split('T')[0]})` : ''}
+                                {s?.title || 'Etapa'} {s?.date ? `(${formatDisplayDate(s.date)})` : ''}
                               </span>
                             </div>
                           );
@@ -2150,7 +2151,7 @@ export default function ChampionshipsView({
                       >
                         <option value="">Selecione a etapa...</option>
                         {stages.map(s => (
-                          <option key={s.id} value={s.id}>{s.title || `Etapa ${s.stageNum}`} ({s.date.split('T')[0]})</option>
+                          <option key={s.id} value={s.id}>{s.title || `Etapa ${s.stageNum}`} ({formatDisplayDate(s.date)})</option>
                         ))}
                       </select>
                     </div>

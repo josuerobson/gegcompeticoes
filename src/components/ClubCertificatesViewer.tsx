@@ -5,6 +5,7 @@ import { downloadPdfFromElement } from '../utils/pdfDownloader';
 import { TextElement } from './ClubTemplatesManager';
 import { QRCodeView } from './QRCodeView';
 import { normalizeSearchText } from '../utils/textSearch';
+import { formatDisplayDate } from '../utils/dateUtils';
 
 interface ClubCertificatesViewerProps {
   currentUser: User | null;
@@ -508,8 +509,8 @@ export function ClubCertificatesViewer({
   const renderDynamicToken = (text: string, cert: CertificatePrintModalData) => {
     const clubObj = clubs.find(c => c.id === cert.clubId);
     const champObj = championships.find(c => c.title === cert.championshipTitle);
-    const startDateFormatted = champObj?.startDate ? new Date(champObj.startDate).toLocaleDateString('pt-BR') : '01/01/2023';
-    const endDateFormatted = champObj?.endDate ? new Date(champObj.endDate).toLocaleDateString('pt-BR') : '31/12/2023';
+    const startDateFormatted = champObj?.startDate ? formatDisplayDate(champObj.startDate, '01/01/2023') : '01/01/2023';
+    const endDateFormatted = champObj?.endDate ? formatDisplayDate(champObj.endDate, '31/12/2023') : '31/12/2023';
 
     return text
       .replace(/{NOME_ATLETA}/g, cert.athleteName)

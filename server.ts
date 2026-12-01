@@ -6947,13 +6947,25 @@ app.get('/api/public/validar/carteirinha/:userId', async (req, res) => {
       }
     }
 
-    // Check validity date
+    // Check validity date (avoid UTC midnight shift for YYYY-MM-DD date-only strings)
+    const parseLocalDateOnly = (raw: string): Date => {
+      const m = String(raw).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      return new Date(raw);
+    };
+    const formatDateOnlyBr = (raw: string): string => {
+      const m = String(raw).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+      const d = new Date(raw);
+      return isNaN(d.getTime()) ? String(raw) : d.toLocaleDateString('pt-BR');
+    };
+
     const now = new Date();
     let expiryDate: Date | null = null;
     if (u.signature_expiry) {
-      expiryDate = new Date(u.signature_expiry);
+      expiryDate = parseLocalDateOnly(u.signature_expiry);
     } else if (u.cr_validity) {
-      expiryDate = new Date(u.cr_validity);
+      expiryDate = parseLocalDateOnly(u.cr_validity);
     } else {
       // Default to end of current year
       expiryDate = new Date(now.getFullYear(), 11, 31);
@@ -6970,8 +6982,8 @@ app.get('/api/public/validar/carteirinha/:userId', async (req, res) => {
       city: u.city || 'Não informada',
       state: u.state || 'UF',
       memberSince: u.member_since || '2024-01-01',
-      crValidity: u.cr_validity ? new Date(u.cr_validity).toLocaleDateString('pt-BR') : undefined,
-      signatureExpiry: u.signature_expiry ? new Date(u.signature_expiry).toLocaleDateString('pt-BR') : undefined,
+      crValidity: u.cr_validity ? formatDateOnlyBr(u.cr_validity) : undefined,
+      signatureExpiry: u.signature_expiry ? formatDateOnlyBr(u.signature_expiry) : undefined,
       role: u.role
     };
 

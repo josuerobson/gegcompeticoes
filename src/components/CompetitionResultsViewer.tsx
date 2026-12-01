@@ -3,6 +3,7 @@ import { Championship, Stage, Modality, Registration, StageScore, Club, User } f
 import { Trophy, Calendar, Activity, ArrowLeft, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { computeRevenueBreakdown, computeTodasEtapasPrize } from '../utils/championshipFinance';
 import { exportResultsToExcel, exportResultsToPdf, exportAllModalitiesResultsToPdf, ModalityPdfSection } from '../utils/resultsExport';
+import { formatDisplayDate, getDateYear } from '../utils/dateUtils';
 
 const sanitizeSlug = (str: string) => (str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').slice(0, 35);
 
@@ -72,11 +73,11 @@ export function CompetitionResultsViewer({
     const allDisplayChamps = clubChamps.length > 0 ? clubChamps : championships;
 
     const availableYears = Array.from(
-      new Set(allDisplayChamps.map(c => new Date(c.startDate).getFullYear()).filter(y => !isNaN(y)))
+      new Set(allDisplayChamps.map(c => getDateYear(c.startDate)).filter((y): y is number => y !== null))
     ).sort((a, b) => b - a);
     const displayChamps = selectedYearFilter === 'todos'
       ? allDisplayChamps
-      : allDisplayChamps.filter(c => new Date(c.startDate).getFullYear().toString() === selectedYearFilter);
+      : allDisplayChamps.filter(c => getDateYear(c.startDate)?.toString() === selectedYearFilter);
 
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs text-slate-800">
@@ -234,7 +235,7 @@ export function CompetitionResultsViewer({
                     </div>
                     <div className="text-[9px] font-mono text-slate-500 pt-2 border-t border-slate-100 flex justify-between">
                       <span>Realização:</span>
-                      <strong className="text-slate-700">{new Date(stage.date).toLocaleDateString()}</strong>
+                      <strong className="text-slate-700">{formatDisplayDate(stage.date)}</strong>
                     </div>
                   </div>
                 ))}
