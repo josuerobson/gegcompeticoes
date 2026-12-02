@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(dates): corrigir exibicao de datas YYYY-MM-DD com deslocamento de -1 dia (UTC-3)` |
-| Data/hora | 2026-12-01T16:35:00-03:00 |
+| Mensagem | `chore(checkins): remover funcionalidade de check-in manual/retroativo` |
+| Data/hora | 2026-12-02T09:08:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,13 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Remoção do Check-in Manual / Retroativo (`CheckinsManager.tsx`, `server.ts`)**:
+  - **Solicitação do Usuário**: Remover a opção `+ Check-in Manual / Retroativo` do cabeçalho de `Gerenciamento de Check-ins e Presenças`, pois essa funcionalidade não será utilizada.
+  - **Solução Implementada**:
+    1. Removidos o botão `+ Check-in Manual / Retroativo`, o modal completo de lançamento manual retroativo, seus estados/handlers e imports exclusivos em `src/components/CheckinsManager.tsx`.
+    2. Removido o endpoint `POST /api/checkins/manual` em `server.ts` (não era chamado por nenhum outro componente), preservando 100% dos registros existentes na tabela `club_checkins` (nenhuma alteração destrutiva no banco) e mantendo intacto o fluxo de **Check-out Manual** (`Dar Checkout` via `CheckoutActivityModal` em modo gestor).
+  - **O que NÃO fazer no futuro**: Não reintroduzir lançamento de check-in manual/retroativo sem confirmação explícita do usuário; presenças de entrada no estande devem ocorrer exclusivamente pelo fluxo oficial de check-in com GPS e biometria facial.
 
 - **Correção Universal de Deslocamento de -1 Dia em Datas Puras `YYYY-MM-DD` (`src/utils/dateUtils.ts`, `AdminPanel.tsx`, `ChampionshipsView.tsx`, `CompetitionResultsViewer.tsx`, `ClubCertificatesViewer.tsx`, `MemberProfile.tsx`, `server.ts`)**:
   - **Problema**: Etapas cadastradas com início `01/12/2026` e encerramento `27/12/2026` apareciam corretas na tela de edição (`<input type="date">`), mas eram exibidas como `30/11/2026` e `26/12/2026` na listagem de Etapas Cadastradas, na tela pública de Campeonatos (afetando todas as etapas de 1ª a 10ª), Resultados e demais telas.
