@@ -8,13 +8,14 @@ export interface PdfDownloadOptions {
 }
 
 export function sanitizePdfFilename(name: string): string {
-  const clean = name
+  const withoutExt = name.replace(/\.pdf$/i, '');
+  const clean = withoutExt
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  return clean.endsWith('.pdf') ? clean : `${clean}.pdf`;
+  return `${clean || 'documento'}.pdf`;
 }
 
 interface AvoidBoundary {
@@ -35,6 +36,9 @@ function getAvoidBoundaries(wrapper: HTMLElement, scaleY: number): AvoidBoundary
   const strongSelectors = [
     '.pdf-avoid-break',
     '.signature-block',
+    '.signature-row',
+    '.footer-sig',
+    '.declaration-box',
     '.page-break-inside-avoid',
     '.no-break',
     '.avoid-break',
@@ -123,27 +127,35 @@ function findSmartSliceHeight(
   const idealCutY = sourceY + maxSliceHeight;
   let candidateCutY = idealCutY;
 
-  // 1. Avalia limites DOM de elementos que devem ser mantidos inteiros
-  for (const b of boundaries) {
-    // Se o elemento cruza a linha de corte ideal (inicia antes da quebra e termina depois dela)
-    if (b.top < candidateCutY && b.bottom > candidateCutY) {
-      // Se o elemento começou depois do início desta página
-      if (b.top > sourceY) {
-        const spaceOnPage = b.top - sourceY;
-        // Se puxar a quebra para antes deste elemento deixar a página com conteúdo razoável
-        const minHeightRequired = b.isStrongAvoid ? maxSliceHeight * 0.15 : maxSliceHeight * 0.35;
-        if (spaceOnPage >= minHeightRequired) {
-          candidateCutY = Math.min(candidateCutY, b.top - 2);
+  // 1. Avalia limites DOM de elementos que devem ser mantidos inteiros (converge para não invadir bloco anterior)
+  for (let pass = 0; pass < 8; pass++) {
+    let adjusted = false;
+    for (const b of boundaries) {
+      // Se o elemento cruza a linha de corte candidata (inicia antes da quebra e termina depois dela)
+      if (b.top < candidateCutY && b.bottom > candidateCutY) {
+        // Se o elemento começou depois do início desta página
+        if (b.top > sourceY) {
+          const spaceOnPage = b.top - sourceY;
+          // Se puxar a quebra para antes deste elemento deixar a página com conteúdo razoável
+          const minHeightRequired = b.isStrongAvoid ? maxSliceHeight * 0.12 : maxSliceHeight * 0.35;
+          if (spaceOnPage >= minHeightRequired) {
+            const nextCutY = Math.min(candidateCutY, b.top - 2);
+            if (nextCutY < candidateCutY) {
+              candidateCutY = nextCutY;
+              adjusted = true;
+            }
+          }
         }
       }
     }
+    if (!adjusted) break;
   }
 
-  // 2. Refinamento por análise de pixels no canvas para achar uma linha 100% em branco (sem cortar fontes)
+  // 2. Refinamento por análise de pixels no canvas para achar uma linha 100% em branco (sem cortar fontes nem blocos protegidos)
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (ctx) {
     // Janela de busca subindo a partir do ponto de corte candidato (até 140 pixels para cima)
-    const minSearchY = Math.max(sourceY + Math.floor(maxSliceHeight * 0.20), candidateCutY - 140);
+    const minSearchY = Math.max(sourceY + Math.floor(maxSliceHeight * 0.12), candidateCutY - 140);
     const searchHeight = candidateCutY - minSearchY;
 
     if (searchHeight > 0) {
@@ -153,9 +165,12 @@ function findSmartSliceHeight(
         const imgData = ctx.getImageData(0, minSearchY, canvas.width, searchHeight);
 
         // Varre de baixo (candidateCutY) para cima (minSearchY) em busca da primeira linha horizontal 100% branca
+        // que não esteja no interior de nenhum bloco com proibição estrita de quebra
         for (let rowRel = searchHeight - 1; rowRel >= 0; rowRel--) {
+          const safeY = minSearchY + rowRel;
+          const insideStrong = boundaries.some(b => b.isStrongAvoid && safeY > b.top && safeY < b.bottom);
+          if (insideStrong) continue;
           if (isRowBlank(imgData.data, canvas.width, rowRel, startX, endX)) {
-            const safeY = minSearchY + rowRel;
             if (safeY > sourceY + 40) {
               return safeY - sourceY;
             }
@@ -168,7 +183,7 @@ function findSmartSliceHeight(
   }
 
   // Se não achou linha em branco ou não conseguiu ler pixels, usa o candidateCutY calculado via DOM
-  const finalSlice = Math.max(candidateCutY - sourceY, Math.floor(maxSliceHeight * 0.5));
+  const finalSlice = Math.max(candidateCutY - sourceY, Math.floor(maxSliceHeight * 0.12));
   return Math.min(finalSlice, remainingHeight);
 }
 

@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(results): ativar descarte de melhores/piores resultados e fator multiplicador na ultima etapa` |
-| Data/hora | 2026-12-02T09:53:00-03:00 |
+| Mensagem | `fix(pdf): corrigir quebra de pagina e deixar assinatura unica Responsavel Legal no relatorio de check-ins` |
+| Data/hora | 2026-12-02T10:04:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,13 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Correção da Quebra de Página e Assinatura Única no Relatório PDF de Check-ins (`CheckinsManager.tsx`, `src/utils/pdfDownloader.ts`)**:
+  - **Problema**: No relatório PDF de check-ins (`exportCheckinsToPdf`), `.declaration-box` e `.signature-row` tinham `page-break-inside: avoid` apenas em `<style>` (fora da lista de seletores de `getAvoidBoundaries` em `pdfDownloader.ts`), fazendo a varredura de pixels brancos fatiar entre a linha da assinatura (fim da página) e o texto abaixo dela (início da próxima página). Além disso, o relatório exibia duas assinaturas e `sanitizePdfFilename` duplicava `_pdf_pdf.pdf`.
+  - **Solução Implementada**:
+    1. Em `CheckinsManager.tsx`: mantida apenas **uma assinatura centralizada** com a nomenclatura **`Responsável Legal`** (`${clubName} • CNPJ: ${clubCnpj}`), agrupada junto ao termo de autenticidade em `.closing-block.pdf-avoid-break.signature-block` com `page-break-inside: avoid; break-inside: avoid;` inline.
+    2. Em `src/utils/pdfDownloader.ts`: incluídos `.signature-row`, `.footer-sig` e `.declaration-box` em `strongSelectors`, adicionada convergência iterativa em `findSmartSliceHeight` e proteção na varredura de pixels brancos para nunca escolher uma linha `safeY` dentro de um bloco `isStrongAvoid`, além de corrigir `sanitizePdfFilename` para remover `.pdf` antes de sanitizar caracteres especiais.
+  - **O que NÃO fazer no futuro**: Em relatórios HTML exportados via `downloadPdfFromHtml`, sempre usar `.pdf-avoid-break` / `.signature-block` (ou `style="break-inside: avoid;"` inline) em blocos de fechamento/assinatura — nunca depender apenas de regra CSS em `<style>`.
 
 - **Ativação da Regra de Descarte de Melhores/Piores Resultados e Fator de Multiplicação (`src/utils/championshipScoring.ts`, `CompetitionResultsViewer.tsx`, `resultsExport.ts`, `ClubCertificatesViewer.tsx`, `server.ts`)**:
   - **Regra definida pelo usuário**:

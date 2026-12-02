@@ -207,9 +207,10 @@ export default function CheckinsManager({
             .kpi-bar { display: flex; gap: 12px; margin-bottom: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 6px 12px; font-size: 9.5px; }
             table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 9.5px; }
             th { background-color: #1e3a8a; color: #ffffff; font-weight: bold; padding: 6px 8px; border: 1px solid #1e3a8a; text-align: center; font-size: 9.5px; text-transform: uppercase; }
-            .declaration-box { margin-top: 14px; border: 1px dashed #94a3b8; background: #f8fafc; padding: 8px 12px; border-radius: 6px; font-size: 8.5px; color: #334155; line-height: 1.4; text-align: justify; page-break-inside: avoid; }
-            .signature-row { display: flex; justify-content: space-around; margin-top: 25px; page-break-inside: avoid; }
-            .signature-line { width: 240px; border-top: 1px solid #475569; text-align: center; padding-top: 4px; font-size: 9px; color: #1e293b; font-weight: bold; }
+            .declaration-box { border: 1px dashed #94a3b8; background: #f8fafc; padding: 8px 12px; border-radius: 6px; font-size: 8.5px; color: #334155; line-height: 1.4; text-align: justify; page-break-inside: avoid; break-inside: avoid; }
+            .closing-block { padding-top: 14px; page-break-inside: avoid; break-inside: avoid; }
+            .signature-row { display: flex; justify-content: center; padding-top: 32px; padding-bottom: 6px; page-break-inside: avoid; break-inside: avoid; }
+            .signature-line { width: 280px; border-top: 1px solid #475569; text-align: center; padding-top: 5px; font-size: 9.5px; color: #1e293b; font-weight: bold; }
           </style>
         </head>
         <body>
@@ -258,19 +259,17 @@ export default function CheckinsManager({
             </tbody>
           </table>
 
-          <div class="declaration-box">
-            <strong>TERMO DE AUTENTICIDADE E DECLARAÇÃO DE FISCALIZAÇÃO:</strong><br/>
-            Declaramos, sob as penas da lei e para os devidos fins de comprovação de habitualidade e presença perante o Serviço de Fiscalização de Produtos Controlados (SFPC / Exército Brasileiro) e autoridades competentes, que os dados constantes neste relatório foram colhidos de forma fidedigna por meios eletrônicos com registro de coordenadas geográficas via satélite (GPS) e autenticação facial biométrica por inteligência artificial no momento da entrada nas dependências deste estande de tiro.
-          </div>
-
-          <div class="signature-row">
-            <div class="signature-line">
-              Responsável Técnico / Diretor de Tiro<br/>
-              <span style="font-weight: normal; font-size: 8px; color: #64748b;">${clubName}</span>
+          <div class="closing-block pdf-avoid-break signature-block" style="page-break-inside: avoid; break-inside: avoid;">
+            <div class="declaration-box pdf-avoid-break" style="page-break-inside: avoid; break-inside: avoid;">
+              <strong>TERMO DE AUTENTICIDADE E DECLARAÇÃO DE FISCALIZAÇÃO:</strong><br/>
+              Declaramos, sob as penas da lei e para os devidos fins de comprovação de habitualidade e presença perante o Serviço de Fiscalização de Produtos Controlados (SFPC / Exército Brasileiro) e autoridades competentes, que os dados constantes neste relatório foram colhidos de forma fidedigna por meios eletrônicos com registro de coordenadas geográficas via satélite (GPS) e autenticação facial biométrica por inteligência artificial no momento da entrada nas dependências deste estande de tiro.
             </div>
-            <div class="signature-line">
-              Representante Legal / Presidente do Clube<br/>
-              <span style="font-weight: normal; font-size: 8px; color: #64748b;">CNPJ: ${clubCnpj}</span>
+
+            <div class="signature-row pdf-avoid-break signature-block" style="page-break-inside: avoid; break-inside: avoid;">
+              <div class="signature-line">
+                Responsável Legal<br/>
+                <span style="font-weight: normal; font-size: 8px; color: #64748b;">${clubName} &bull; CNPJ: ${clubCnpj}</span>
+              </div>
             </div>
           </div>
         </body>
