@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(inscricao): adicionar opcao arma de terceiro com busca exata e bloqueio de cadastro` |
-| Data/hora | 2026-12-02T10:44:00-03:00 |
+| Mensagem | `style(results): ajustar nomenclatura para menores/maior descartado e cor laranja nos descartes` |
+| Data/hora | 2026-12-02T11:06:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,10 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Nomenclatura e Cor Laranja dos Descartes no Resultado Acumulado (`CompetitionResultsViewer.tsx`, `resultsExport.ts`)**:
+  - **Solicitação do Usuário**: Alterar a nomenclatura de `piores/melhor descartado` para `menores descartados` / `maior descartado`, e substituir a cor vermelha/rosa (`rose`) por um tom alaranjado (`orange`).
+  - **Solução Implementada**: Atualizados os badges do resumo e tooltips em `CompetitionResultsViewer.tsx` (`menores descartados` / `maior descartado`, removendo tachado do texto do selo), alteradas as células e badges de `DESC −` para tom laranja (`bg-orange-50/90`, `border-orange-300`, `text-orange-700`/`text-orange-600`, com `whitespace-nowrap` para não quebrar `DESC −` em duas linhas) e atualizada a cor correspondente em `resultsExport.ts` (`#fff7ed` / `#c2410c`).
 
 - **Adição de "Arma de Terceiro" nas Inscrições de Campeonatos (Atleta e Clube) (`ChampionshipsView.tsx`, `AdminPanel.tsx`, `src/utils/textSearch.ts`, `ClubReportsViewer.tsx`, `MemberProfile.tsx`, `src/types.ts`, `src/App.tsx`, `server.ts`)**:
   - **Solicitação do Usuário**: No momento de vincular a arma na inscrição em campeonatos (tanto quando o atleta faz sua própria inscrição quanto quando o clube inscreve o atleta em lote), adicionar a opção **"Arma de terceiro"**, aceitando somente armas já cadastradas no sistema, bloqueando o cadastro de novas armas para terceiros e exigindo pesquisa pelos dados exatos da arma.

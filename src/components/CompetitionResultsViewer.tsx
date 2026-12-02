@@ -844,13 +844,13 @@ export function CompetitionResultsViewer({
               <>
                 <span className="font-bold text-slate-700">Regras de Apuração Ativas:</span>
                 {scoringMeta.dropWorstCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 font-bold">
-                    <span className="line-through">DESC −</span> {scoringMeta.dropWorstCount} {scoringMeta.dropWorstCount === 1 ? 'pior descartado' : 'piores descartados'}
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-50 border border-orange-300 text-orange-700 font-bold">
+                    <span>DESC −</span> {scoringMeta.dropWorstCount} {scoringMeta.dropWorstCount === 1 ? 'menor descartado' : 'menores descartados'}
                   </span>
                 )}
                 {scoringMeta.dropBestCount > 0 && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-bold">
-                    <span className="line-through">DESC +</span> {scoringMeta.dropBestCount} {scoringMeta.dropBestCount === 1 ? 'melhor descartado' : 'melhores descartados'}
+                    <span>DESC +</span> {scoringMeta.dropBestCount} {scoringMeta.dropBestCount === 1 ? 'maior descartado' : 'maiores descartados'}
                   </span>
                 )}
                 <span className="text-slate-500">
@@ -859,7 +859,7 @@ export function CompetitionResultsViewer({
               </>
             ) : (scoringMeta.dropBestCount > 0 || scoringMeta.dropWorstCount > 0) ? (
               <span className="text-slate-600">
-                <strong>Descarte configurado</strong> ({scoringMeta.dropWorstCount} pior / {scoringMeta.dropBestCount} melhor) — entrará em vigor após a homologação da <strong>{penultimateLabel}</strong>.
+                <strong>Descarte configurado</strong> ({scoringMeta.dropWorstCount} {scoringMeta.dropWorstCount === 1 ? 'menor' : 'menores'} / {scoringMeta.dropBestCount} {scoringMeta.dropBestCount === 1 ? 'maior' : 'maiores'}) — entrará em vigor após a homologação da <strong>{penultimateLabel}</strong>.
               </span>
             ) : null}
 
@@ -940,12 +940,12 @@ export function CompetitionResultsViewer({
                             <td
                               key={stg.id}
                               className="py-2.5 px-2 text-center font-mono bg-amber-50/80"
-                              title="Melhor resultado descartado conforme regulamento (não computado na soma nem nos desempates)"
+                              title="Maior resultado descartado conforme regulamento (não computado na soma nem nos desempates)"
                             >
                               <span className="line-through font-semibold text-amber-700/80">
                                 {cell.hasScore ? cell.rawScore : 0}
                               </span>
-                              <div className="text-[8.5px] font-bold text-amber-600 leading-tight mt-0.5">DESC +</div>
+                              <div className="text-[8.5px] font-bold text-amber-600 leading-tight mt-0.5 whitespace-nowrap">DESC +</div>
                             </td>
                           );
                         }
@@ -953,13 +953,13 @@ export function CompetitionResultsViewer({
                           return (
                             <td
                               key={stg.id}
-                              className="py-2.5 px-2 text-center font-mono bg-rose-50/80"
-                              title={cell.hasScore ? 'Pior resultado descartado conforme regulamento (não computado na soma nem nos desempates)' : 'Ausência (0 pts) descartada como pior resultado'}
+                              className="py-2.5 px-2 text-center font-mono bg-orange-50/90"
+                              title={cell.hasScore ? 'Menor resultado descartado conforme regulamento (não computado na soma nem nos desempates)' : 'Ausência (0 pts) descartada como menor resultado'}
                             >
-                              <span className="line-through font-semibold text-rose-600/80">
+                              <span className="line-through font-semibold text-orange-700/80">
                                 {cell.hasScore ? cell.rawScore : 0}
                               </span>
-                              <div className="text-[8.5px] font-bold text-rose-500 leading-tight mt-0.5">DESC −</div>
+                              <div className="text-[8.5px] font-bold text-orange-600 leading-tight mt-0.5 whitespace-nowrap">DESC −</div>
                             </td>
                           );
                         }

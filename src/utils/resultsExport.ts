@@ -21,7 +21,7 @@ function formatExportCell(val: string, defaultBg: string, isPos: boolean, isAtle
   }
   if (val.includes('(desc -)')) {
     const numPart = val.replace('(desc -)', '').trim();
-    return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:center;background-color:#fff1f2;color:#be123c;font-size:${fontSize};"><span style="text-decoration:line-through;">${numPart}</span> <span style="font-size:8px;font-weight:bold;">(desc -)</span></td>`;
+    return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:center;background-color:#fff7ed;color:#c2410c;font-size:${fontSize};"><span style="text-decoration:line-through;">${numPart}</span> <span style="font-size:8px;font-weight:bold;">(desc -)</span></td>`;
   }
   if (val.includes('×')) {
     return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:center;background-color:#eef2ff;color:#3730a3;font-weight:bold;font-size:${fontSize};">${val}</td>`;
