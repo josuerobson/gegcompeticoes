@@ -344,6 +344,8 @@ export interface HomeBanner {
 export type ChampionshipInput = Pick<Championship, 'title' | 'description' | 'startDate' | 'endDate' | 'registrationFee' | 'modalities' | 'stagesCount'> &
   Partial<Omit<Championship, 'id' | 'title' | 'description' | 'startDate' | 'endDate' | 'registrationFee' | 'modalities' | 'stagesCount' | 'currentStage' | 'regulamentoUploaded' | 'sumulaUploaded'>>;
 
+export type WeaponSource = 'propria' | 'clube' | 'terceiro';
+
 export interface Registration {
   id: string;
   championshipId: string;
@@ -352,7 +354,7 @@ export interface Registration {
   modalityId: string;
   stageId: string;
   weaponId: string;
-  weaponSource?: 'propria' | 'clube' | string;
+  weaponSource?: WeaponSource | string;
   crNumber: string;
   paymentMethod: 'pix' | 'credit_card' | 'debit_card' | 'ticket' | 'account_money' | 'bank_transfer';
   paymentStatus: 'pending' | 'approved' | 'rejected';
@@ -554,7 +556,7 @@ export interface IdscRegistration {
   userId: string;
   clubId?: string;
   weaponId?: string;
-  weaponSource?: 'propria' | 'clube' | string;
+  weaponSource?: WeaponSource | string;
   crNumber?: string;
   registeredByUserId?: string;
   registrationType: 'normal' | 'reinscrição';

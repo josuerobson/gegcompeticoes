@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(pdf): eliminar espacos em branco excessivos causados por cascata em linhas adjacentes de tabela` |
-| Data/hora | 2026-12-02T10:15:00-03:00 |
+| Mensagem | `feat(inscricao): adicionar opcao arma de terceiro com busca exata e bloqueio de cadastro` |
+| Data/hora | 2026-12-02T10:44:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,20 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Adição de "Arma de Terceiro" nas Inscrições de Campeonatos (Atleta e Clube) (`ChampionshipsView.tsx`, `AdminPanel.tsx`, `src/utils/textSearch.ts`, `ClubReportsViewer.tsx`, `MemberProfile.tsx`, `src/types.ts`, `src/App.tsx`, `server.ts`)**:
+  - **Solicitação do Usuário**: No momento de vincular a arma na inscrição em campeonatos (tanto quando o atleta faz sua própria inscrição quanto quando o clube inscreve o atleta em lote), adicionar a opção **"Arma de terceiro"**, aceitando somente armas já cadastradas no sistema, bloqueando o cadastro de novas armas para terceiros e exigindo pesquisa pelos dados exatos da arma.
+  - **Solução Implementada**:
+    1. **Tipos e Busca Estrita (`src/types.ts`, `src/utils/textSearch.ts`, `server.ts`)**:
+       - Estendido `WeaponSource` para `'propria' | 'clube' | 'terceiro'` em `Registration`, `IdscRegistration`, `App.tsx`, `ChampionshipsView.tsx`, `AdminPanel.tsx` e `server.ts` (via helper `parseWeaponSource`).
+       - Adicionado `filterThirdPartyWeapons` em `src/utils/textSearch.ts` e suporte a `exactOnly=1` em `GET /api/weapons/search`: quando em modo `terceiro`, executa exclusivamente correspondência exata por `weapon_number`, `serial_number` ou `sigma_number` (sem `LIKE` parcial, sem listar acervo próprio do atleta) e sinaliza caso o código exato pertença ao próprio atleta para orientar o uso de `"Própria"`.
+       - Adicionado helper `validateThirdPartyWeapon` no backend em todos os 6 endpoints de inscrição (`POST /api/championships/:id/register`, `/register-bulk`, `/api/multi-championships/:id/register`, `/register-bulk`, `/api/idsc/courses/:id/register`, `/register-bulk`), validando que a arma já existe na tabela `weapons` e não pertence ao próprio atleta, além de corrigir a persistência da coluna `weapon_source` em multicampeonatos e IDSC em lote.
+    2. **Inscrição pelo Atleta (`ChampionshipsView.tsx`) e pelo Clube (`AdminPanel.tsx`)**:
+       - Botão **`👥 Terceiro`** adicionado ao lado de `🎯 Própria` e `🏛️ Clube` em `InscricaoClubePanel` (Individual + Multicampeonato), `IdscInscricaoPanel` e nos 3 modais de `ChampionshipsView.tsx` (Campeonato Individual, Multicampeonato e IDSC).
+       - No modo `terceiro`, todos os botões de `"Cadastrar nova arma"` e `"Requerer Posse"` ficam ocultos/bloqueados, o placeholder orienta digitar o Nº de Série ou SIGMA exato, e trocar de/para `terceiro` limpa seleção anterior incompatível.
+    3. **Resultados e Relatórios (`AdminPanel.tsx`, `ClubReportsViewer.tsx`, `MemberProfile.tsx`)**:
+       - `CadastrarResultadosPanel` e `IdscResultadosPanel` passam a exibir e editar a 3ª opção `Terceiro` (badge âmbar), e `ClubReportsViewer.tsx`/`MemberProfile.tsx` exibem `"Terceiro"` na origem da arma em declarações/relatórios de habitualidade.
+  - **O que NÃO fazer no futuro**: Nunca permitir cadastrar nova arma quando `weaponSource === 'terceiro'`, nunca exibir listagem parcial ou acervo próprio no modo `terceiro`, e nunca converter `weaponSource` desconhecido silenciosamente para `'propria'` ignorando `'terceiro'`.
 
 - **Eliminação de Espaços em Branco Excessivos no Fatiador Inteligente de PDF (`src/utils/pdfDownloader.ts`)**:
   - **Causa Raiz**: Com `border-collapse: collapse`, linhas `<tr>` adjacentes compartilham o mesmo pixel de fronteira (`tr[i-1].bottom === tr[i].top`). No loop de convergência anterior de `findSmartSliceHeight`, subtrair 2px (`b.top - 2`) somado a `Math.floor`/`Math.ceil` fazia cada iteração invadir o `<tr>` anterior em cascata (recuando ~7-8 linhas por página), deixando apenas 2 a 4 registros por página com metade da folha em branco.

@@ -542,6 +542,37 @@ function mapChampionship(c: any): Championship {
   };
 }
 
+function parseWeaponSource(val: unknown): 'propria' | 'clube' | 'terceiro' | null {
+  if (val === 'propria' || val === 'clube' || val === 'terceiro') return val;
+  return null;
+}
+
+async function validateThirdPartyWeapon(
+  db: { query: (sql: string, params?: any[]) => Promise<any> },
+  weaponId: string,
+  targetUserId: string,
+  targetUserCpf?: string | null
+): Promise<string | null> {
+  if (!weaponId) return 'Selecione uma arma de terceiro já cadastrada no sistema.';
+  const res = await db.query(
+    'SELECT id, owner_id, owner_type, owner_cpf FROM weapons WHERE id = $1',
+    [weaponId]
+  );
+  if (res.rows.length === 0) {
+    return 'Arma de terceiro não encontrada. Só é aceita se a arma já estiver cadastrada no sistema.';
+  }
+  const w = res.rows[0];
+  const ownerType = String(w.owner_type || '').toLowerCase();
+  if (ownerType !== 'pendente' && ownerType !== 'clube') {
+    const cleanWeaponCpf = String(w.owner_cpf || '').replace(/\D/g, '');
+    const cleanTargetCpf = String(targetUserCpf || '').replace(/\D/g, '');
+    if (w.owner_id === targetUserId || (cleanWeaponCpf && cleanTargetCpf && cleanWeaponCpf === cleanTargetCpf)) {
+      return 'A arma selecionada está vinculada ao próprio atleta. Utilize a opção "Arma própria".';
+    }
+  }
+  return null;
+}
+
 function mapRegistration(r: any): Registration {
   return {
     id: r.id,
@@ -551,7 +582,7 @@ function mapRegistration(r: any): Registration {
     modalityId: r.modality_id,
     stageId: r.stage_id,
     weaponId: r.weapon_id,
-    weaponSource: (r.weapon_source as 'propria' | 'clube') || 'propria',
+    weaponSource: parseWeaponSource(r.weapon_source) || 'propria',
     crNumber: r.cr_number,
     paymentMethod: r.payment_method as 'pix' | 'credit_card',
     paymentStatus: r.payment_status as 'pending' | 'approved',
@@ -692,7 +723,7 @@ function mapIdscRegistration(r: any): IdscRegistration {
     userId: r.user_id,
     clubId: r.club_id || undefined,
     weaponId: r.weapon_id || undefined,
-    weaponSource: (r.weapon_source as 'propria' | 'clube') || undefined,
+    weaponSource: parseWeaponSource(r.weapon_source) || undefined,
     crNumber: r.cr_number || undefined,
     registeredByUserId: r.registered_by_user_id || undefined,
     registrationType: (r.registration_type as 'normal' | 'reinscrição') || 'normal',
@@ -1236,12 +1267,17 @@ app.post('/api/multi-championships/:id/register', requireAuth, async (req, res) 
   const multiId = req.params.id;
   const { stageId: bodyStageId, modalityId, weaponId, crNumber, paymentMethod, weaponSource } = req.body;
   const currentUser = (req as any).user as User;
+  const resolvedWeaponSource = parseWeaponSource(weaponSource);
 
-  if (!modalityId || !weaponId || !crNumber || !paymentMethod || !weaponSource) {
-    return res.status(400).json({ error: 'Modalidade, arma, origem da arma (própria ou clube), CR e método de pagamento são obrigatórios.' });
+  if (!modalityId || !weaponId || !crNumber || !paymentMethod || !resolvedWeaponSource) {
+    return res.status(400).json({ error: 'Modalidade, arma, origem da arma (própria, clube ou terceiro), CR e método de pagamento são obrigatórios.' });
   }
   if (!(await isRegistrationEligible(currentUser))) {
     return res.status(403).json({ error: 'Complete seu cadastro antes de se inscrever.' });
+  }
+  if (resolvedWeaponSource === 'terceiro') {
+    const tpErr = await validateThirdPartyWeapon(pool, weaponId, currentUser.id, currentUser.cpf);
+    if (tpErr) return res.status(400).json({ error: tpErr });
   }
 
   try {
@@ -1318,13 +1354,13 @@ app.post('/api/multi-championships/:id/register', requireAuth, async (req, res) 
         const regId = `reg_multi_${Date.now()}_${item.championshipId.slice(-6)}_${Math.random().toString(36).substring(2, 5)}`;
         await client.query(
           `INSERT INTO registrations (
-            id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, cr_number,
+            id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
             payment_method, payment_status, completion_status, registered_at, tx_id,
             disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
             multi_championship_id, payment_gateway
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending','pending',$10,$11,false,0,$12,$13,$14,$15,$16,'sicoob')`,
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending','pending',$11,$12,false,0,$13,$14,$15,$16,$17,'sicoob')`,
           [
-            regId, item.championshipId, currentUser.id, currentUser.clubId || null, modalityId, item.stageId, weaponId, crNumber,
+            regId, item.championshipId, currentUser.id, currentUser.clubId || null, modalityId, item.stageId, weaponId, resolvedWeaponSource, crNumber,
             paymentMethod, new Date().toISOString(), txId, currentUser.id,
             isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId
           ]
@@ -1415,8 +1451,13 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
       await client.query('BEGIN');
       for (const athlete of athletes) {
         try {
-          const userRes = await client.query('SELECT club_id, sex, full_name FROM users WHERE id = $1', [athlete.userId]);
+          const userRes = await client.query('SELECT club_id, sex, full_name, cpf FROM users WHERE id = $1', [athlete.userId]);
           if (userRes.rows.length === 0) throw new Error('Atleta não encontrado.');
+          const athleteWeaponSource = parseWeaponSource(athlete.weaponSource) || 'propria';
+          if (athleteWeaponSource === 'terceiro') {
+            const tpErr = await validateThirdPartyWeapon(client, athlete.weaponId, athlete.userId, userRes.rows[0].cpf);
+            if (tpErr) throw new Error(tpErr);
+          }
           const userSex = (userRes.rows[0].sex || '').toLowerCase();
           const clubId = userRes.rows[0].club_id || currentUser.clubId;
           // Clube filiado (diferente do organizador do PACOTE — consolida sob um
@@ -1455,13 +1496,13 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
               const clubOwedAmount = Number(valorUnitario) * (1 - itemPercentual / 100);
               await client.query(
                 `INSERT INTO registrations (
-                  id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, cr_number,
+                  id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
                   payment_method, payment_status, completion_status, registered_at,
                   disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
                   multi_championship_id, payment_gateway, club_owed_amount
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pix','pending','pending',$9,false,0,$10,$11,$12,$13,$14,'club_invoice',$15)`,
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,false,0,$11,$12,$13,$14,$15,'club_invoice',$16)`,
                 [
-                  regId, item.championshipId, athlete.userId, clubId, modalityId, item.stageId, athlete.weaponId,
+                  regId, item.championshipId, athlete.userId, clubId, modalityId, item.stageId, athlete.weaponId, athleteWeaponSource,
                   athlete.crNumber, new Date().toISOString(), currentUser.id,
                   isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId, clubOwedAmount.toFixed(2)
                 ]
@@ -1472,13 +1513,13 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
               // ato (gerado depois via /api/registrations/pay-batch).
               await client.query(
                 `INSERT INTO registrations (
-                  id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, cr_number,
+                  id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
                   payment_method, payment_status, completion_status, registered_at,
                   disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
                   multi_championship_id
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pix','pending','pending',$9,false,0,$10,$11,$12,$13,$14)`,
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,false,0,$11,$12,$13,$14,$15)`,
                 [
-                  regId, item.championshipId, athlete.userId, clubId, modalityId, item.stageId, athlete.weaponId,
+                  regId, item.championshipId, athlete.userId, clubId, modalityId, item.stageId, athlete.weaponId, athleteWeaponSource,
                   athlete.crNumber, new Date().toISOString(), currentUser.id,
                   isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId
                 ]
@@ -1751,7 +1792,12 @@ app.post('/api/idsc/courses/:id/register', requireAuth, async (req, res) => {
   const courseId = req.params.id;
   const { weaponId, crNumber, paymentMethod, weaponSource } = req.body;
   const currentUser = (req as any).user as User;
-  if (!weaponId || !weaponSource) return res.status(400).json({ error: 'Selecione a arma e se é "Arma própria" ou "Arma do clube".' });
+  const resolvedWeaponSource = parseWeaponSource(weaponSource);
+  if (!weaponId || !resolvedWeaponSource) return res.status(400).json({ error: 'Selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".' });
+  if (resolvedWeaponSource === 'terceiro') {
+    const tpErr = await validateThirdPartyWeapon(pool, weaponId, currentUser.id, currentUser.cpf);
+    if (tpErr) return res.status(400).json({ error: tpErr });
+  }
 
   try {
     const courseRes = await pool.query('SELECT c.*, s.championship_id FROM idsc_courses c JOIN idsc_stages s ON s.id = c.stage_id WHERE c.id = $1', [courseId]);
@@ -1773,7 +1819,7 @@ app.post('/api/idsc/courses/:id/register', requireAuth, async (req, res) => {
     const result = await pool.query(
       `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, tx_id, payment_gateway)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,'sicoob') RETURNING *`,
-      [id, courseId, currentUser.id, currentUser.clubId || null, weaponId, weaponSource === 'clube' ? 'clube' : 'propria', crNumber || currentUser.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, paymentMethod || 'pix', txId]
+      [id, courseId, currentUser.id, currentUser.clubId || null, weaponId, resolvedWeaponSource, crNumber || currentUser.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, paymentMethod || 'pix', txId]
     );
 
     const cob = await createOrUpdateCob(sicoobConfig, {
@@ -1811,8 +1857,13 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
     let clubInvoiceCount = 0;
     for (const athlete of athletes) {
       try {
-        const userRes = await pool.query('SELECT club_id, full_name FROM users WHERE id = $1', [athlete.userId]);
+        const userRes = await pool.query('SELECT club_id, full_name, cpf FROM users WHERE id = $1', [athlete.userId]);
         if (userRes.rows.length === 0) throw new Error('Atleta não encontrado.');
+        const athleteWeaponSource = parseWeaponSource(athlete.weaponSource) || 'propria';
+        if (athleteWeaponSource === 'terceiro') {
+          const tpErr = await validateThirdPartyWeapon(pool, athlete.weaponId, athlete.userId, userRes.rows[0].cpf);
+          if (tpErr) throw new Error(tpErr);
+        }
         const clubId = userRes.rows[0].club_id || currentUser.clubId;
 
         const existing = await pool.query("SELECT id FROM idsc_registrations WHERE course_id=$1 AND user_id=$2", [courseId, athlete.userId]);
@@ -1824,17 +1875,17 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
         if (isAffiliateClub) {
           const clubOwedAmount = valorPago * (1 - (Number(champ.club_percentage) || 0) / 100);
           await pool.query(
-            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at, payment_gateway, club_owed_amount)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending',NOW(),'club_invoice',$10)`,
-            [id, courseId, athlete.userId, clubId, athlete.weaponId, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, clubOwedAmount.toFixed(2)]
+            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at, payment_gateway, club_owed_amount)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pix','pending',NOW(),'club_invoice',$11)`,
+            [id, courseId, athlete.userId, clubId, athlete.weaponId, athleteWeaponSource, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, clubOwedAmount.toFixed(2)]
           );
           clubInvoiceCount++;
         } else {
           // Atleta do clube organizador: pagamento pendente, sem PIX no ato.
           await pool.query(
-            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending',NOW())`,
-            [id, courseId, athlete.userId, clubId, athlete.weaponId, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago]
+            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pix','pending',NOW())`,
+            [id, courseId, athlete.userId, clubId, athlete.weaponId, athleteWeaponSource, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago]
           );
           ownClubPendingCount++;
         }
@@ -4628,13 +4679,18 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
   const championshipId = req.params.id;
   const { modalityId, stageId, weaponId, crNumber, paymentMethod, weaponSource } = req.body;
   const currentUser = (req as any).user as User;
+  const resolvedWeaponSource = parseWeaponSource(weaponSource);
 
-  if (!modalityId || !stageId || !weaponId || !crNumber || !paymentMethod || !weaponSource) {
-    return res.status(400).json({ error: 'Inscrição requer modalidade, etapa, arma, origem da arma (própria ou clube), CR válido e meio de pagamento.' });
+  if (!modalityId || !stageId || !weaponId || !crNumber || !paymentMethod || !resolvedWeaponSource) {
+    return res.status(400).json({ error: 'Inscrição requer modalidade, etapa, arma, origem da arma (própria, clube ou terceiro), CR válido e meio de pagamento.' });
   }
 
   if (!(await isRegistrationEligible(currentUser))) {
     return res.status(403).json({ error: 'Complete seu cadastro antes de se inscrever em campeonatos.' });
+  }
+  if (resolvedWeaponSource === 'terceiro') {
+    const tpErr = await validateThirdPartyWeapon(pool, weaponId, currentUser.id, currentUser.cpf);
+    if (tpErr) return res.status(400).json({ error: tpErr });
   }
 
   try {
@@ -4685,7 +4741,7 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
       modalityId,
       stageId,
       weaponId,
-      weaponSource: weaponSource === 'clube' ? 'clube' : 'propria',
+      weaponSource: resolvedWeaponSource,
       crNumber,
       paymentMethod,
       paymentStatus: 'pending',
@@ -5647,51 +5703,68 @@ app.get('/api/weapons/search', requireAuth, async (req, res) => {
       targetAthleteCpfDigits = (targetUserRes.rows[0]?.cpf || '').replace(/\D/g, '');
     }
 
+    const exactOnly = req.query.exactOnly === '1' || req.query.exactOnly === 'true' || req.query.weaponSource === 'terceiro';
     const searchPattern = `%${q}%`;
     const targetClubId = currentUser.clubId || '';
-    const r = await pool.query(
-      `SELECT w.*, u.cpf as owner_cpf_user, u.full_name as owner_name_user, c.name as club_name_joined
-       FROM weapons w
-       LEFT JOIN users u ON u.id = w.owner_id
-       LEFT JOIN clubs c ON c.id = COALESCE(w.club_id, u.club_id, w.owner_id)
-       WHERE (
-         (
-           COALESCE(w.owner_type, '') NOT IN ('pendente', 'clube')
-           AND (
-             w.owner_id = $2
-             OR ($3 <> '' AND regexp_replace(COALESCE(w.owner_cpf, u.cpf, ''), '[^0-9]', '', 'g') = $3)
+    const r = exactOnly
+      ? await pool.query(
+          `SELECT w.*, u.cpf as owner_cpf_user, u.full_name as owner_name_user, c.name as club_name_joined
+           FROM weapons w
+           LEFT JOIN users u ON u.id = w.owner_id
+           LEFT JOIN clubs c ON c.id = COALESCE(w.club_id, u.club_id, w.owner_id)
+           WHERE UPPER($1) NOT IN ('S/N', 'N/A', 'SN', '-', '--', '—')
+             AND (
+               (NULLIF(BTRIM(COALESCE(w.weapon_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.weapon_number)) = UPPER($1))
+               OR (NULLIF(BTRIM(COALESCE(w.serial_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.serial_number)) = UPPER($1))
+               OR (NULLIF(BTRIM(COALESCE(w.sigma_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.sigma_number)) = UPPER($1))
+             )
+           ORDER BY w.model, w.manufacturer
+           LIMIT 25`,
+          [q]
+        )
+      : await pool.query(
+          `SELECT w.*, u.cpf as owner_cpf_user, u.full_name as owner_name_user, c.name as club_name_joined
+           FROM weapons w
+           LEFT JOIN users u ON u.id = w.owner_id
+           LEFT JOIN clubs c ON c.id = COALESCE(w.club_id, u.club_id, w.owner_id)
+           WHERE (
+             (
+               COALESCE(w.owner_type, '') NOT IN ('pendente', 'clube')
+               AND (
+                 w.owner_id = $2
+                 OR ($3 <> '' AND regexp_replace(COALESCE(w.owner_cpf, u.cpf, ''), '[^0-9]', '', 'g') = $3)
+               )
+               AND (
+                 unaccent_lower(COALESCE(w.weapon_number, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.serial_number, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.sigma_number, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.model, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.manufacturer, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.caliber, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.class, '')) LIKE unaccent_lower($1)
+                 OR unaccent_lower(COALESCE(w.registry_system, '')) LIKE unaccent_lower($1)
+               )
+             )
+             OR (
+               UPPER($4) NOT IN ('S/N', 'N/A', 'SN', '-', '--', '—')
+               AND (
+                 (NULLIF(BTRIM(COALESCE(w.weapon_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.weapon_number)) = UPPER($4))
+                 OR (NULLIF(BTRIM(COALESCE(w.serial_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.serial_number)) = UPPER($4))
+                 OR (NULLIF(BTRIM(COALESCE(w.sigma_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.sigma_number)) = UPPER($4))
+               )
+             )
            )
-           AND (
-             unaccent_lower(COALESCE(w.weapon_number, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.serial_number, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.sigma_number, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.model, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.manufacturer, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.caliber, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.class, '')) LIKE unaccent_lower($1)
-             OR unaccent_lower(COALESCE(w.registry_system, '')) LIKE unaccent_lower($1)
-           )
-         )
-         OR (
-           UPPER($4) NOT IN ('S/N', 'N/A', 'SN', '-', '--', '—')
-           AND (
-             (NULLIF(BTRIM(COALESCE(w.weapon_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.weapon_number)) = UPPER($4))
-             OR (NULLIF(BTRIM(COALESCE(w.serial_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.serial_number)) = UPPER($4))
-             OR (NULLIF(BTRIM(COALESCE(w.sigma_number, '')), '') IS NOT NULL AND UPPER(BTRIM(w.sigma_number)) = UPPER($4))
-           )
-         )
-       )
-       ORDER BY
-         CASE
-           WHEN w.owner_id = $2 THEN 1
-           WHEN w.owner_id = $5 THEN 2
-           WHEN u.club_id = $5 THEN 3
-           ELSE 4
-         END,
-         w.model, w.manufacturer
-       LIMIT 50`,
-      [searchPattern, targetAthleteId, targetAthleteCpfDigits, q, targetClubId]
-    );
+           ORDER BY
+             CASE
+               WHEN w.owner_id = $2 THEN 1
+               WHEN w.owner_id = $5 THEN 2
+               WHEN u.club_id = $5 THEN 3
+               ELSE 4
+             END,
+             w.model, w.manufacturer
+           LIMIT 50`,
+          [searchPattern, targetAthleteId, targetAthleteCpfDigits, q, targetClubId]
+        );
     res.json({ weapons: r.rows.map(mapWeapon) });
   } catch (err) {
     console.error('Weapon search error:', err);
@@ -5834,8 +5907,13 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
         );
         const isReinscricao = existing.rows.length > 0;
         const regType = isReinscricao ? 'reinscrição' : 'normal';
-        const userRes = await client.query('SELECT club_id FROM users WHERE id = $1', [athlete.userId]);
+        const userRes = await client.query('SELECT club_id, cpf FROM users WHERE id = $1', [athlete.userId]);
         const clubId = userRes.rows[0]?.club_id || currentUser.clubId;
+        const athleteWeaponSource = parseWeaponSource(athlete.weaponSource) || 'propria';
+        if (athleteWeaponSource === 'terceiro') {
+          const tpErr = await validateThirdPartyWeapon(client, athlete.weaponId, athlete.userId, userRes.rows[0]?.cpf);
+          if (tpErr) throw new Error(tpErr);
+        }
 
         const baseValorPago = isReinscricao
           ? (champ.valorReinscricao ?? champ.registrationFee)
@@ -5866,7 +5944,7 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,$11,$12,$13,$14,false,0,'club_invoice',$15)`,
             [
               regId, championshipId, athlete.userId, clubId, modalityId, stageId, athlete.weaponId,
-              athlete.weaponSource === 'clube' ? 'clube' : 'propria', athlete.crNumber, new Date().toISOString(), currentUser.id, regType, valorPago, dataPagamento,
+              athleteWeaponSource, athlete.crNumber, new Date().toISOString(), currentUser.id, regType, valorPago, dataPagamento,
               clubOwedAmount.toFixed(2)
             ]
           );
@@ -5885,7 +5963,7 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,$11,$12,$13,$14,false,0)`,
             [
               regId, championshipId, athlete.userId, clubId, modalityId, stageId, athlete.weaponId,
-              athlete.weaponSource === 'clube' ? 'clube' : 'propria', athlete.crNumber, new Date().toISOString(), currentUser.id, regType, valorPago, dataPagamento
+              athleteWeaponSource, athlete.crNumber, new Date().toISOString(), currentUser.id, regType, valorPago, dataPagamento
             ]
           );
           ownClubPendingCount++;

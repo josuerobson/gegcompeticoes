@@ -4,7 +4,7 @@ import { Trophy, Calendar, DollarSign, Target, CheckCircle, Shield, ShieldCheck,
 import { motion, AnimatePresence } from 'motion/react';
 import { PixPaymentModal } from './PixPaymentModal';
 import ClaimWeaponModal from './ClaimWeaponModal';
-import { resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, isWeaponClaimable } from '../utils/textSearch';
+import { resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, filterThirdPartyWeapons, isWeaponClaimable } from '../utils/textSearch';
 import { computeRevenueBreakdown, computeTodasEtapasPrize } from '../utils/championshipFinance';
 import { formatDisplayDate, getDateYear } from '../utils/dateUtils';
 
@@ -17,7 +17,7 @@ interface ChampionshipsProps {
   stages: Stage[];
   weapons: Weapon[];
   weaponLookupOptions?: WeaponLookupOption[];
-  onRegister: (championshipId: string, modalityId: string, stageId: string, weaponId: string, crNumber: string, paymentMethod: 'pix' | 'credit_card', weaponSource?: 'propria' | 'clube') => Promise<{ pixCopiaECola?: string; txId?: string }>;
+  onRegister: (championshipId: string, modalityId: string, stageId: string, weaponId: string, crNumber: string, paymentMethod: 'pix' | 'credit_card', weaponSource?: 'propria' | 'clube' | 'terceiro') => Promise<{ pixCopiaECola?: string; txId?: string }>;
   onAddWeapon: (weapon: {
     ownerId?: string;
     manufacturer: string;
@@ -105,8 +105,14 @@ export default function ChampionshipsView({
       setMultiError('Selecione a modalidade/divisão.');
       return;
     }
+    if (!multiWeaponSource) {
+      setMultiError('Selecione a origem da arma (própria, do clube ou de terceiro).');
+      return;
+    }
     if (!multiWeaponId) {
-      setMultiError('Selecione a arma a ser utilizada pesquisando no mínimo 3 caracteres.');
+      setMultiError(multiWeaponSource === 'terceiro'
+        ? 'Pesquise e selecione uma arma de terceiro já cadastrada pelo Nº de Série ou SIGMA exato.'
+        : 'Selecione a arma a ser utilizada.');
       return;
     }
 
@@ -124,6 +130,7 @@ export default function ChampionshipsView({
           stageId: multiStageId || undefined,
           modalityId: multiModalityId,
           weaponId: multiWeaponId,
+          weaponSource: multiWeaponSource,
           crNumber: currentUser?.crNumber || multiCrInput || 'CR-SIMULADO',
           paymentMethod: multiPaymentMethod
         })
@@ -153,6 +160,7 @@ export default function ChampionshipsView({
     setMultiModalityId('');
     setMultiWeaponId('');
     setSelectedWeaponId('');
+    setMultiWeaponSource('');
     setWeaponSource('');
     setWeaponSearchQuery('');
     setWeaponSearchResults([]);
@@ -168,9 +176,9 @@ export default function ChampionshipsView({
   const [selectedModalityId, setSelectedModalityId] = useState('');
   const [selectedStageId, setSelectedStageId] = useState('');
   const [selectedWeaponId, setSelectedWeaponId] = useState('');
-  const [weaponSource, setWeaponSource] = useState<'propria' | 'clube' | ''>('');
-  const [multiWeaponSource, setMultiWeaponSource] = useState<'propria' | 'clube' | ''>('');
-  const [idscWeaponSource, setIdscWeaponSource] = useState<'propria' | 'clube' | ''>('');
+  const [weaponSource, setWeaponSource] = useState<'propria' | 'clube' | 'terceiro' | ''>('');
+  const [multiWeaponSource, setMultiWeaponSource] = useState<'propria' | 'clube' | 'terceiro' | ''>('');
+  const [idscWeaponSource, setIdscWeaponSource] = useState<'propria' | 'clube' | 'terceiro' | ''>('');
   const [crInput, setCrInput] = useState(currentUser?.crNumber || '');
   const [paymentMethod, setPaymentMethod] = useState<'pix' | 'credit_card'>('pix');
   const [paymentStep, setPaymentStep] = useState<'form' | 'processing'>('form');
@@ -201,7 +209,7 @@ export default function ChampionshipsView({
   const [searchingWeapon, setSearchingWeapon] = useState(false);
   const [claimModalState, setClaimModalState] = useState<{ weapon: Weapon; searchedIdentifier: string; isMulti: boolean } | null>(null);
 
-  const displayedWeaponResults = React.useMemo(() => {
+  const mergedWeaponsList = React.useMemo(() => {
     const mergedMap = new Map<string, Weapon>();
     for (const w of weapons || []) {
       if (w?.id) mergedMap.set(w.id, w);
@@ -209,16 +217,25 @@ export default function ChampionshipsView({
     for (const w of weaponSearchResults || []) {
       if (w?.id) mergedMap.set(w.id, w);
     }
-    return filterSelectableWeapons(Array.from(mergedMap.values()), currentUser, weaponSearchQuery).all;
-  }, [weapons, weaponSearchResults, currentUser, weaponSearchQuery]);
+    return Array.from(mergedMap.values());
+  }, [weapons, weaponSearchResults]);
 
-  const handleSearchWeapon = async (q: string) => {
+  const displayedWeaponResults = React.useMemo(() => {
+    return filterSelectableWeapons(mergedWeaponsList, currentUser, weaponSearchQuery).all;
+  }, [mergedWeaponsList, currentUser, weaponSearchQuery]);
+
+  const displayedThirdPartyResults = React.useMemo(() => {
+    return filterThirdPartyWeapons(mergedWeaponsList, currentUser, weaponSearchQuery);
+  }, [mergedWeaponsList, currentUser, weaponSearchQuery]);
+
+  const handleSearchWeapon = async (q: string, activeSource?: 'propria' | 'clube' | 'terceiro' | '') => {
     setWeaponSearchQuery(q);
     setIsWeaponDropdownOpen(true);
     if (q.trim().length < 2) {
       setWeaponSearchResults([]);
       return;
     }
+    const isThirdParty = activeSource === 'terceiro';
     setSearchingWeapon(true);
     try {
       const token = localStorage.getItem('gg_token');
@@ -226,17 +243,52 @@ export default function ChampionshipsView({
         ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
         ...(currentUser ? { 'x-user-id': currentUser.id } : {})
       };
-      const r = await fetch(`/api/weapons/search?q=${encodeURIComponent(q)}`, { headers: authHeaders });
+      const exactParam = isThirdParty ? '&exactOnly=1' : '';
+      const r = await fetch(`/api/weapons/search?q=${encodeURIComponent(q)}${exactParam}`, { headers: authHeaders });
       let results: Weapon[] = [];
       if (r.ok) {
         const data = await r.json();
         results = data.weapons || [];
       }
-      setWeaponSearchResults(filterSelectableWeapons(results, currentUser, q).all);
+      if (isThirdParty) {
+        setWeaponSearchResults(results);
+      } else {
+        setWeaponSearchResults(filterSelectableWeapons(results, currentUser, q).all);
+      }
     } catch {
-      setWeaponSearchResults(filterSelectableWeapons(weapons || [], currentUser, q).all);
+      if (isThirdParty) {
+        setWeaponSearchResults(weapons || []);
+      } else {
+        setWeaponSearchResults(filterSelectableWeapons(weapons || [], currentUser, q).all);
+      }
     } finally {
       setSearchingWeapon(false);
+    }
+  };
+
+  const handleSelectRegWeaponSource = (
+    nextSource: 'propria' | 'clube' | 'terceiro',
+    kind: 'individual' | 'multi' | 'idsc'
+  ) => {
+    const prevSource = kind === 'multi' ? multiWeaponSource : kind === 'idsc' ? idscWeaponSource : weaponSource;
+    if (kind === 'multi') setMultiWeaponSource(nextSource);
+    else if (kind === 'idsc') setIdscWeaponSource(nextSource);
+    else setWeaponSource(nextSource);
+
+    if (nextSource === 'terceiro') {
+      setShowAddWeapon(false);
+    }
+
+    const activeId = kind === 'multi' ? multiWeaponId : selectedWeaponId;
+    if ((prevSource === 'terceiro') !== (nextSource === 'terceiro')) {
+      if (activeId) {
+        setSelectedWeaponId('');
+        setMultiWeaponId('');
+        setWeaponSearchQuery('');
+        setWeaponSearchResults([]);
+      } else if (weaponSearchQuery.trim().length >= 2) {
+        handleSearchWeapon(weaponSearchQuery, nextSource);
+      }
     }
   };
 
@@ -394,6 +446,7 @@ export default function ChampionshipsView({
     }
     setSelectedIdscCourse({ champ, stage, course });
     setSelectedWeaponId('');
+    setIdscWeaponSource('');
     setWeaponSearchQuery('');
     setWeaponSearchResults([]);
     setSearchingWeapon(false);
@@ -418,6 +471,7 @@ export default function ChampionshipsView({
   const closeIdscRegModal = () => {
     setSelectedIdscCourse(null);
     setSelectedWeaponId('');
+    setIdscWeaponSource('');
     setWeaponSearchQuery('');
     setWeaponSearchResults([]);
     setIsWeaponDropdownOpen(false);
@@ -429,8 +483,14 @@ export default function ChampionshipsView({
 
   const handleIdscRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!idscWeaponSource) {
+      setIdscError('Selecione a origem da arma (própria, do clube ou de terceiro).');
+      return;
+    }
     if (!selectedIdscCourse || !selectedWeaponId) {
-      setIdscError('Selecione a arma a ser utilizada pesquisando no mínimo 3 caracteres.');
+      setIdscError(idscWeaponSource === 'terceiro'
+        ? 'Pesquise e selecione uma arma de terceiro já cadastrada pelo Nº de Série ou SIGMA exato.'
+        : 'Selecione a arma a ser utilizada.');
       return;
     }
     setIdscError('');
@@ -464,8 +524,14 @@ export default function ChampionshipsView({
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalCr = currentUser?.crNumber || 'CR-SIMULADO';
+    if (!weaponSource) {
+      setRegisterError('Selecione a origem da arma (própria, do clube ou de terceiro).');
+      return;
+    }
     if (!selectedChampReg || !selectedModalityId || !selectedStageId || !selectedWeaponId) {
-      setRegisterError('Selecione a arma a ser utilizada pesquisando no mínimo 3 caracteres.');
+      setRegisterError(weaponSource === 'terceiro'
+        ? 'Pesquise e selecione uma arma de terceiro já cadastrada pelo Nº de Série ou SIGMA exato.'
+        : 'Selecione modalidade, etapa e a arma a ser utilizada.');
       return;
     }
 
@@ -473,7 +539,7 @@ export default function ChampionshipsView({
     setPaymentStep('processing');
 
     try {
-      const { pixCopiaECola, txId } = await onRegister(selectedChampReg.id, selectedModalityId, selectedStageId, selectedWeaponId, finalCr, 'pix', weaponSource as 'propria' | 'clube');
+      const { pixCopiaECola, txId } = await onRegister(selectedChampReg.id, selectedModalityId, selectedStageId, selectedWeaponId, finalCr, 'pix', weaponSource as 'propria' | 'clube' | 'terceiro');
       if (!pixCopiaECola || !txId) throw new Error('Não foi possível gerar a cobrança PIX.');
       setPixModal({
         pixCopiaECola,
@@ -494,6 +560,7 @@ export default function ChampionshipsView({
     setSelectedModalityId('');
     setSelectedStageId('');
     setSelectedWeaponId('');
+    setWeaponSource('');
     setWeaponSearchQuery('');
     setWeaponSearchResults([]);
     setIsWeaponDropdownOpen(false);
@@ -504,41 +571,114 @@ export default function ChampionshipsView({
     setShowAddWeapon(false);
   };
 
+  const renderWeaponSourceSelector = (
+    activeSource: 'propria' | 'clube' | 'terceiro' | '',
+    kind: 'individual' | 'multi' | 'idsc'
+  ) => (
+    <div className="space-y-1.5">
+      <label className="text-[10px] text-slate-500 uppercase block font-semibold">
+        Origem da Arma <span className="text-red-500">*</span>
+      </label>
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          onClick={() => handleSelectRegWeaponSource('propria', kind)}
+          className={`py-2 px-2 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+            activeSource === 'propria'
+              ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <span>🎯</span>
+          <span>Própria</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectRegWeaponSource('clube', kind)}
+          className={`py-2 px-2 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+            activeSource === 'clube'
+              ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <span>🏛️</span>
+          <span>Clube</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectRegWeaponSource('terceiro', kind)}
+          className={`py-2 px-2 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+            activeSource === 'terceiro'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <span>👥</span>
+          <span>Terceiro</span>
+        </button>
+      </div>
+      {!activeSource && (
+        <p className="text-[10px] text-amber-600 font-medium">
+          Selecione se usará arma própria, do clube ou de terceiro.
+        </p>
+      )}
+      {activeSource === 'terceiro' && (
+        <p className="text-[10px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 font-medium">
+          Arma de terceiro: só é aceita se já estiver cadastrada no sistema. Pesquise pelo Nº de Série completo ou Nº SIGMA completo (não é permitido cadastrar arma para terceiro).
+        </p>
+      )}
+    </div>
+  );
+
   // Campo compartilhado entre inscrição em Campeonato, IDSC e Multicampeonato:
   // exibe normalmente as armas vinculadas ao atleta; armas não vinculadas só
   // aparecem se o atleta digitar exatamente o Nº de Série ou SIGMA completo.
-  const renderWeaponSelector = (isMulti = false) => {
+  // No modo "Arma de terceiro", exibe SOMENTE armas de terceiros já cadastradas
+  // encontradas por Nº de Série ou SIGMA exato, sem permitir novo cadastro.
+  const renderWeaponSelector = (
+    isMulti = false,
+    activeSource: 'propria' | 'clube' | 'terceiro' | '' = weaponSource
+  ) => {
     const activeWeaponId = isMulti ? multiWeaponId : selectedWeaponId;
+    const isThirdParty = activeSource === 'terceiro';
     const hasQuery = weaponSearchQuery.trim().length > 0;
-    const showDropdown = isWeaponDropdownOpen && (displayedWeaponResults.length > 0 || hasQuery);
+    const listToShow = isThirdParty ? displayedThirdPartyResults.thirdParty : displayedWeaponResults;
+    const matchedOwnInThirdParty = isThirdParty && displayedThirdPartyResults.matchedOwn.length > 0 && listToShow.length === 0;
+    const showDropdown = isWeaponDropdownOpen && (isThirdParty || listToShow.length > 0 || hasQuery);
 
     return (
       <div className="space-y-1 relative">
         <div className="flex items-center justify-between gap-2">
           <label className="text-[10px] text-slate-500 uppercase block font-semibold">
-            Arma a ser utilizada <span className="text-red-500">*</span>
+            {isThirdParty ? 'Arma de Terceiro (dados exatos)' : 'Arma a ser utilizada'} <span className="text-red-500">*</span>
           </label>
-          <button
-            type="button"
-            onClick={() => setShowAddWeapon(true)}
-            className="text-[11px] font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-1 cursor-pointer shrink-0"
-          >
-            <PlusCircle className="w-3.5 h-3.5" />
-            + Cadastrar Nova Arma
-          </button>
+          {!isThirdParty && (
+            <button
+              type="button"
+              onClick={() => setShowAddWeapon(true)}
+              className="text-[11px] font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              + Cadastrar Nova Arma
+            </button>
+          )}
         </div>
 
         <div className="relative">
           <input
             type="text"
-            placeholder="Suas armas ou Nº de Série / SIGMA completo..."
+            placeholder={
+              isThirdParty
+                ? 'Digite o Nº de Série ou SIGMA exato da arma...'
+                : 'Suas armas ou Nº de Série / SIGMA completo...'
+            }
             value={weaponSearchQuery}
             onFocus={() => setIsWeaponDropdownOpen(true)}
             onBlur={() => setTimeout(() => setIsWeaponDropdownOpen(false), 180)}
             onChange={(e) => {
               if (isMulti) setMultiWeaponId('');
               setSelectedWeaponId('');
-              handleSearchWeapon(e.target.value);
+              handleSearchWeapon(e.target.value, activeSource);
             }}
             className="w-full bg-slate-50 border border-slate-200 outline-none p-3 rounded-xl focus:border-blue-500 text-xs text-slate-800 font-medium pl-9 shadow-xs"
           />
@@ -548,32 +688,40 @@ export default function ChampionshipsView({
 
         {showDropdown && (
           <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100">
-            {displayedWeaponResults.length === 0 ? (
+            {listToShow.length === 0 ? (
               <div className="p-4 text-center space-y-2">
                 <p className="text-slate-500 text-xs">
                   {searchingWeapon
                     ? 'Buscando...'
-                    : `Nenhuma arma vinculada encontrada para "${weaponSearchQuery}". Para arma não vinculada, digite o Nº de Série completo ou Nº SIGMA completo.`}
+                    : isThirdParty
+                      ? !hasQuery
+                        ? 'Digite o Nº de Série completo ou Nº SIGMA completo da arma de terceiro já cadastrada no sistema.'
+                        : matchedOwnInThirdParty
+                          ? 'Esta arma já está vinculada ao seu cadastro. Para utilizá-la, selecione a opção "Própria".'
+                          : `Nenhuma arma cadastrada encontrada com o Nº de Série ou SIGMA exato "${weaponSearchQuery}". Arma de terceiro só é aceita se já estiver cadastrada no sistema.`
+                      : `Nenhuma arma vinculada encontrada para "${weaponSearchQuery}". Para arma não vinculada, digite o Nº de Série completo ou Nº SIGMA completo.`}
                 </p>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setNewWeaponData(prev => ({ ...prev, model: weaponSearchQuery }));
-                    setShowAddWeapon(true);
-                  }}
-                  className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 mx-auto cursor-pointer shadow-xs"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  Cadastrar Nova Arma Agora
-                </button>
+                {!isThirdParty && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setNewWeaponData(prev => ({ ...prev, model: weaponSearchQuery }));
+                      setShowAddWeapon(true);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 mx-auto cursor-pointer shadow-xs"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Cadastrar Nova Arma Agora
+                  </button>
+                )}
               </div>
             ) : (
               <>
-                {displayedWeaponResults.map(w => {
+                {listToShow.map(w => {
                   const serial = resolveWeaponSerial(w);
-                  const claimable = isWeaponClaimable(w);
-                  const ownerOrClub = claimable
+                  const claimable = !isThirdParty && isWeaponClaimable(w);
+                  const ownerOrClub = isWeaponClaimable(w)
                     ? 'Sem CPF vinculado'
                     : (w.ownerName ? `Atleta: ${w.ownerName}` : (w.clubName ? `Clube: ${w.clubName}` : ''));
                   return (
@@ -599,7 +747,7 @@ export default function ChampionshipsView({
                         <div className="text-[11px] text-slate-600 font-medium mt-0.5 truncate">
                           {w.manufacturer} {w.model} <span className="text-blue-600 font-mono text-[10px]">({w.caliber || 'Sem calibre'})</span>
                           {ownerOrClub && (
-                            <span className={`font-normal ${claimable ? 'text-amber-600 font-semibold' : 'text-slate-400'}`}>
+                            <span className={`font-normal ${isWeaponClaimable(w) ? 'text-amber-600 font-semibold' : 'text-slate-400'}`}>
                               {' '}• {ownerOrClub}
                             </span>
                           )}
@@ -644,19 +792,21 @@ export default function ChampionshipsView({
                     </div>
                   );
                 })}
-                <div className="p-2.5 bg-slate-50 text-center">
-                  <button
-                    type="button"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      setShowAddWeapon(true);
-                    }}
-                    className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center justify-center gap-1 mx-auto cursor-pointer"
-                  >
-                    <PlusCircle className="w-3.5 h-3.5" />
-                    Sua arma não está na lista? Cadastrar Nova Arma
-                  </button>
-                </div>
+                {!isThirdParty && (
+                  <div className="p-2.5 bg-slate-50 text-center">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setShowAddWeapon(true);
+                      }}
+                      className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center justify-center gap-1 mx-auto cursor-pointer"
+                    >
+                      <PlusCircle className="w-3.5 h-3.5" />
+                      Sua arma não está na lista? Cadastrar Nova Arma
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -1368,46 +1518,11 @@ export default function ChampionshipsView({
                     </select>
                   </div>
 
-                  {/* Origem da Arma: Própria vs Clube (Obrigatório) */}
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] text-slate-500 uppercase block font-semibold">
-                      Origem da Arma <span className="text-red-500">*</span>
-                    </label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setWeaponSource('propria')}
-                        className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                          weaponSource === 'propria'
-                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>🎯</span>
-                        <span>Arma própria</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setWeaponSource('clube')}
-                        className={`py-2 px-3 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                          weaponSource === 'clube'
-                            ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        <span>🏛️</span>
-                        <span>Arma do clube</span>
-                      </button>
-                    </div>
-                    {!weaponSource && (
-                      <p className="text-[10px] text-amber-600 font-medium">
-                        Selecione se usará arma própria ou arma do clube.
-                      </p>
-                    )}
-                  </div>
+                  {/* Origem da Arma: Própria, Clube ou Terceiro (Obrigatório) */}
+                  {renderWeaponSourceSelector(weaponSource, 'individual')}
 
                   {/* 3. Seleção de Arma via Pesquisa + Cadastrar Nova Arma */}
-                  {renderWeaponSelector(false)}
+                  {renderWeaponSelector(false, weaponSource)}
 
                   {/* Payment Info: Exclusivamente PIX */}
                   <div className="space-y-1.5 pt-1">
@@ -1748,8 +1863,11 @@ export default function ChampionshipsView({
                     </div>
                   )}
 
+                  {/* Origem da Arma: Própria, Clube ou Terceiro (Obrigatório) */}
+                  {renderWeaponSourceSelector(idscWeaponSource, 'idsc')}
+
                   {/* Seleção de Arma via Pesquisa + Cadastrar Nova Arma */}
-                  {renderWeaponSelector(false)}
+                  {renderWeaponSelector(false, idscWeaponSource)}
 
                   <div className="space-y-1">
                     <label className="text-[10px] text-slate-500 uppercase block font-semibold">Número do CR</label>
@@ -2203,8 +2321,11 @@ export default function ChampionshipsView({
                     );
                   })()}
 
+                  {/* Origem da Arma: Própria, Clube ou Terceiro (Obrigatório) */}
+                  {renderWeaponSourceSelector(multiWeaponSource, 'multi')}
+
                   {/* Seleção de Arma via Pesquisa + Cadastrar Nova Arma */}
-                  {renderWeaponSelector(true)}
+                  {renderWeaponSelector(true, multiWeaponSource)}
 
                   <div className="space-y-1">
                     <label className="text-[10px] font-bold text-slate-500 uppercase block">Número do CR</label>

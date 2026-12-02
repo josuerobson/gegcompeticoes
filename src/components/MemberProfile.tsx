@@ -1998,10 +1998,14 @@ export default function MemberProfile({
       const permissionStatus = w.permissionStatus || (caliber?.includes('45') || caliber?.includes('9mm') ? 'Restrita' : 'Permitida');
       const sigma = w.sigmaNumber || w.serialNumber || selectedUser.crNumber || 'N/A';
 
-      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube'), tem prioridade absoluta
-      const isClubWeapon = reg?.weaponSource
-        ? reg.weaponSource === 'clube'
-        : (w.ownerId === selectedUser.id ? false : (w.ownerId === selectedUser.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)));
+      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube' | 'terceiro'), tem prioridade absoluta
+      const weaponOwnerText = reg?.weaponSource === 'clube'
+        ? 'Clube'
+        : reg?.weaponSource === 'terceiro'
+          ? 'Terceiro'
+          : reg?.weaponSource === 'propria'
+            ? 'Própria'
+            : (w.ownerId === selectedUser.id ? 'Própria' : ((w.ownerId === selectedUser.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)) ? 'Clube' : 'Própria'));
 
       const { exitTimeFormatted, durationFormatted } = formatExitAndDuration(
         rawDate,
@@ -2030,7 +2034,7 @@ export default function MemberProfile({
         permissionStatus,
         sigma,
         shotsCount,
-        weaponOwnerText: isClubWeapon ? 'Clube' : 'Própria',
+        weaponOwnerText,
         ammoOwnerText: (Number(reg?.clubAmmoShots) || 0) > 0 ? 'Clube' : 'Própria',
         originId: s.id,
         checkinId: reg?.checkinId,
@@ -2091,10 +2095,14 @@ export default function MemberProfile({
       const permissionStatus = w.permissionStatus || (caliber?.includes('45') || caliber?.includes('9mm') ? 'Restrita' : 'Permitida');
       const sigma = w.sigmaNumber || w.serialNumber || selectedUser.crNumber || 'N/A';
 
-      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube'), tem prioridade absoluta
-      const isClubWeapon = reg?.weaponSource
-        ? reg.weaponSource === 'clube'
-        : (w.ownerId === selectedUser.id ? false : (w.ownerId === selectedUser.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)));
+      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube' | 'terceiro'), tem prioridade absoluta
+      const weaponOwnerText = reg?.weaponSource === 'clube'
+        ? 'Clube'
+        : reg?.weaponSource === 'terceiro'
+          ? 'Terceiro'
+          : reg?.weaponSource === 'propria'
+            ? 'Própria'
+            : (w.ownerId === selectedUser.id ? 'Própria' : ((w.ownerId === selectedUser.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)) ? 'Clube' : 'Própria'));
 
       const { exitTimeFormatted, durationFormatted } = formatExitAndDuration(
         rawDate,
@@ -2123,7 +2131,7 @@ export default function MemberProfile({
         permissionStatus,
         sigma,
         shotsCount,
-        weaponOwnerText: isClubWeapon ? 'Clube' : 'Própria',
+        weaponOwnerText,
         ammoOwnerText: (Number(reg?.clubAmmoShots) || 0) > 0 ? 'Clube' : 'Própria',
         originId: reg.id,
         checkinId: reg.checkinId,

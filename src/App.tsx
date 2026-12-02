@@ -1359,7 +1359,7 @@ export default function App() {
     }
   };
 
-  const handleRegisterChamp = async (championshipId: string, modalityId: string, stageId: string, weaponId: string, crNumber: string, paymentMethod: 'pix' | 'credit_card', weaponSource: 'propria' | 'clube' = 'propria') => {
+  const handleRegisterChamp = async (championshipId: string, modalityId: string, stageId: string, weaponId: string, crNumber: string, paymentMethod: 'pix' | 'credit_card', weaponSource: 'propria' | 'clube' | 'terceiro' = 'propria') => {
     const authHeaders: HeadersInit = { 'Content-Type': 'application/json' };
     if (currentUser) {
       authHeaders['x-user-id'] = currentUser.id;

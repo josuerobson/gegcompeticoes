@@ -13,7 +13,7 @@ import { getLocalSaoPauloDateTime, getLocalSaoPauloDate, getLocalSaoPauloTime, f
 import { MercadoPagoManager } from './MercadoPagoManager';
 import { PixPaymentModal } from './PixPaymentModal';
 import ClaimWeaponModal from './ClaimWeaponModal';
-import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, isWeaponLinkedToAthlete, matchesExactWeaponIdentifier, isWeaponClaimable } from '../utils/textSearch';
+import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, filterThirdPartyWeapons, isWeaponLinkedToAthlete, matchesExactWeaponIdentifier, isWeaponClaimable } from '../utils/textSearch';
 import { RevenueReport, AnnuityRoster, ReceiptsStatement } from './FranchiseReports';
 import ChampionshipFinanceReport from './ChampionshipFinanceReport';
 import { PixReconciliation } from './PixReconciliation';
@@ -1483,7 +1483,7 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
   const [members, setMembers] = React.useState<User[]>([]);
   const [clubWeapons, setClubWeapons] = React.useState<Weapon[]>([]);
   const [loadingMembers, setLoadingMembers] = React.useState(false);
-  const [selectedAthletes, setSelectedAthletes] = React.useState<Record<string, { weaponId: string; weaponSource: 'propria' | 'clube' | ''; checked: boolean }>>({});
+  const [selectedAthletes, setSelectedAthletes] = React.useState<Record<string, { weaponId: string; weaponSource: 'propria' | 'clube' | 'terceiro' | ''; checked: boolean }>>({});
   const [searchQueries, setSearchQueries] = React.useState<Record<string, string>>({});
   const [searchResults, setSearchResults] = React.useState<Record<string, Weapon[]>>({});
   const [searchingWeapon, setSearchingWeapon] = React.useState<Record<string, boolean>>({});
@@ -1650,7 +1650,7 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
   const handleToggleAthlete = (userId: string) => {
     const wasChecked = selectedAthletes[userId]?.checked || false;
     setSelectedAthletes(prev => {
-      const current = prev[userId] || { weaponId: '', checked: false };
+      const current = prev[userId] || { weaponId: '', weaponSource: '' as const, checked: false };
       return {
         ...prev,
         [userId]: { ...current, checked: !current.checked }
@@ -1661,19 +1661,38 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
     }
   };
 
-  const handleSelectWeaponSource = (userId: string, weaponSource: 'propria' | 'clube') => {
+  const handleSelectWeaponSource = (userId: string, weaponSource: 'propria' | 'clube' | 'terceiro') => {
+    const prevCurrent = selectedAthletes[userId];
+    const switchedThirdParty = (prevCurrent?.weaponSource === 'terceiro') !== (weaponSource === 'terceiro');
+    const shouldClearSelected = switchedThirdParty && Boolean(prevCurrent?.weaponId);
+
     setSelectedAthletes(prev => {
-      const current = prev[userId] || { weaponId: '', weaponSource: '', checked: false };
+      const current = prev[userId] || { weaponId: '', weaponSource: '' as const, checked: false };
       return {
         ...prev,
-        [userId]: { ...current, weaponSource, checked: true }
+        [userId]: {
+          ...current,
+          weaponId: shouldClearSelected ? '' : current.weaponId,
+          weaponSource,
+          checked: true
+        }
       };
     });
+
+    if (shouldClearSelected) {
+      setSearchQueries(prev => ({ ...prev, [userId]: '' }));
+      setSearchResults(prev => ({ ...prev, [userId]: [] }));
+    } else if (switchedThirdParty) {
+      const existingQuery = (searchQueries[userId] || '').trim();
+      if (existingQuery.length >= 2) {
+        handleSearchWeapon(userId, existingQuery, weaponSource);
+      }
+    }
   };
 
   const handleSelectWeapon = (userId: string, weaponId: string) => {
     setSelectedAthletes(prev => {
-      const current = prev[userId] || { weaponId: '', weaponSource: '', checked: false };
+      const current = prev[userId] || { weaponId: '', weaponSource: '' as const, checked: false };
       return {
         ...prev,
         [userId]: { ...current, weaponId, checked: true }
@@ -1681,16 +1700,25 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
     });
   };
 
-  const handleSearchWeapon = async (userId: string, q: string) => {
+  const handleSearchWeapon = async (userId: string, q: string, sourceOverride?: 'propria' | 'clube' | 'terceiro' | '') => {
     setSearchQueries(prev => ({ ...prev, [userId]: q }));
+    if (sourceOverride === undefined) {
+      setSelectedAthletes(prev => {
+        const current = prev[userId];
+        if (!current?.weaponId) return prev;
+        return { ...prev, [userId]: { ...current, weaponId: '' } };
+      });
+    }
     if (q.trim().length < 2) {
       setSearchResults(prev => ({ ...prev, [userId]: [] }));
       return;
     }
+    const effectiveSource = sourceOverride !== undefined ? sourceOverride : (selectedAthletes[userId]?.weaponSource || '');
+    const exactParam = effectiveSource === 'terceiro' ? '&exactOnly=1' : '';
     setSearchingWeapon(prev => ({ ...prev, [userId]: true }));
     try {
       const token = localStorage.getItem('gg_token');
-      const r = await fetch(`/api/weapons/search?q=${encodeURIComponent(q)}&targetUserId=${encodeURIComponent(userId)}`, {
+      const r = await fetch(`/api/weapons/search?q=${encodeURIComponent(q)}&targetUserId=${encodeURIComponent(userId)}${exactParam}`, {
         headers: {
           ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           'x-user-id': currentUser?.id || ''
@@ -1728,7 +1756,7 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
 
     const missingWeapon = selectedList.some(item => !item.weaponId || !item.weaponSource);
     if (missingWeapon) {
-      setError('Para cada atleta marcado, selecione a arma e se é "Arma própria" ou "Arma do clube".');
+      setError('Para cada atleta marcado, selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".');
       return;
     }
 
@@ -1772,13 +1800,20 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
   };
 
   // Compartilhado entre a célula inline (desktop) e o popup de arma (mobile)
-  const renderWeaponFields = (member: User, state: { weaponId: string; weaponSource: 'propria' | 'clube' | ''; checked: boolean }, athleteWeapons: Weapon[], searchInput: string, results: Weapon[], searching: boolean) => {
+  const renderWeaponFields = (member: User, state: { weaponId: string; weaponSource: 'propria' | 'clube' | 'terceiro' | ''; checked: boolean }, athleteWeapons: Weapon[], searchInput: string, results: Weapon[], searching: boolean) => {
     const isOpen = openWeaponFieldId === member.id;
-    const filteredOwn = filterSelectableWeapons(athleteWeapons, member, searchInput).linked;
-    const extraResults = results.filter(
-      w => !filteredOwn.some(fw => fw.id === w.id) &&
-           (isWeaponLinkedToAthlete(w, member) || matchesExactWeaponIdentifier(w, searchInput))
-    );
+    const isThirdParty = state.weaponSource === 'terceiro';
+    const filteredOwn = isThirdParty ? [] : filterSelectableWeapons(athleteWeapons, member, searchInput).linked;
+    const thirdPartyFiltered = isThirdParty
+      ? filterThirdPartyWeapons([...clubWeapons, ...results], member, searchInput)
+      : { thirdParty: [] as Weapon[], matchedOwn: [] as Weapon[] };
+    const extraResults = isThirdParty
+      ? thirdPartyFiltered.thirdParty
+      : results.filter(
+          w => !filteredOwn.some(fw => fw.id === w.id) &&
+               (isWeaponLinkedToAthlete(w, member) || matchesExactWeaponIdentifier(w, searchInput))
+        );
+    const matchedOwnInThirdParty = isThirdParty && thirdPartyFiltered.matchedOwn.length > 0 && extraResults.length === 0;
 
     const selectWeapon = (w: Weapon, label: string) => {
       handleSelectWeapon(member.id, w.id);
@@ -1789,7 +1824,7 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
 
     return (
       <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => handleSelectWeaponSource(member.id, 'propria')}
@@ -1814,11 +1849,32 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
             <span>🏛️</span>
             <span>Clube</span>
           </button>
+          <button
+            type="button"
+            onClick={() => handleSelectWeaponSource(member.id, 'terceiro')}
+            className={`flex-1 py-1 px-1.5 rounded-lg border text-[10px] font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+              state.weaponSource === 'terceiro'
+                ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <span>👥</span>
+            <span>Terceiro</span>
+          </button>
         </div>
+        {isThirdParty && (
+          <p className="text-[10px] text-amber-700 font-medium leading-tight">
+            Somente arma já cadastrada no sistema (pesquise pelo Nº Série ou SIGMA exato).
+          </p>
+        )}
         <div className="relative">
           <input
             type="text"
-            placeholder="Suas armas ou Nº Série / SIGMA completo..."
+            placeholder={
+              isThirdParty
+                ? 'Digite Nº de Série ou SIGMA exato da arma...'
+                : 'Suas armas ou Nº Série / SIGMA completo...'
+            }
           value={searchInput}
           onFocus={() => setOpenWeaponFieldId(member.id)}
           onChange={e => handleSearchWeapon(member.id, e.target.value)}
@@ -1834,23 +1890,31 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
                 <div className="text-[11px] text-slate-500 font-medium">
                   {searching
                     ? 'Buscando...'
-                    : (searchInput
-                        ? `Nenhuma arma vinculada encontrada para "${searchInput}". Para arma não vinculada, digite o Nº de Série completo ou Nº SIGMA completo.`
-                        : 'Nenhuma arma vinculada ao atleta. Para outra arma, digite o Nº de Série completo ou Nº SIGMA completo.')}
+                    : isThirdParty
+                      ? !searchInput.trim()
+                        ? 'Digite o Nº de Série completo ou Nº SIGMA completo da arma de terceiro já cadastrada no sistema.'
+                        : matchedOwnInThirdParty
+                          ? 'Esta arma está vinculada ao próprio atleta. Selecione a opção "Própria".'
+                          : `Nenhuma arma cadastrada encontrada com o Nº de Série ou SIGMA exato "${searchInput}". Arma de terceiro só é aceita se já estiver cadastrada no sistema.`
+                      : (searchInput
+                          ? `Nenhuma arma vinculada encontrada para "${searchInput}". Para arma não vinculada, digite o Nº de Série completo ou Nº SIGMA completo.`
+                          : 'Nenhuma arma vinculada ao atleta. Para outra arma, digite o Nº de Série completo ou Nº SIGMA completo.')}
                 </div>
-                <button
-                  type="button"
-                  onMouseDown={e => {
-                    e.preventDefault();
-                    setAddWeaponMember(member);
-                    setAddWeaponInitialSearch(searchInput);
-                    setShowAddWeaponModal(true);
-                  }}
-                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition flex items-center justify-center gap-1 mx-auto cursor-pointer shadow-xs"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  Cadastrar nova arma
-                </button>
+                {!isThirdParty && (
+                  <button
+                    type="button"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      setAddWeaponMember(member);
+                      setAddWeaponInitialSearch(searchInput);
+                      setShowAddWeaponModal(true);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition flex items-center justify-center gap-1 mx-auto cursor-pointer shadow-xs"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Cadastrar nova arma
+                  </button>
+                )}
               </div>
             )}
             {filteredOwn.map(w => {
@@ -1917,8 +1981,8 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
               const serial = resolveWeaponSerial(w);
               const sigma = (w.sigmaNumber || '').trim() || 'N/A';
               const modelText = `${w.manufacturer || ''} ${w.model || ''} ${w.caliber ? `(${w.caliber})` : ''}`.trim();
-              const claimable = isWeaponClaimable(w);
-              const clubText = claimable
+              const claimable = !isThirdParty && isWeaponClaimable(w);
+              const clubText = isWeaponClaimable(w)
                 ? '• Sem CPF vinculado'
                 : (w.clubName ? `• Clube: ${w.clubName}` : (w.ownerName ? `• Atleta: ${w.ownerName}` : ''));
               const label = formatWeaponLabel(w);
@@ -1938,7 +2002,7 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
                     <div className="text-[10px] text-slate-600 font-medium truncate">
                       {modelText}{' '}
                       {clubText && (
-                        <span className={claimable ? 'text-amber-600 font-semibold' : ''}>{clubText}</span>
+                        <span className={isWeaponClaimable(w) ? 'text-amber-600 font-semibold' : ''}>{clubText}</span>
                       )}
                     </div>
                   </button>
@@ -1965,21 +2029,23 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
                 </div>
               );
             })}
-            <div className="p-2 bg-slate-50 text-center border-t border-slate-100">
-              <button
-                type="button"
-                onMouseDown={e => {
-                  e.preventDefault();
-                  setAddWeaponMember(member);
-                  setAddWeaponInitialSearch(searchInput);
-                  setShowAddWeaponModal(true);
-                }}
-                className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center justify-center gap-1 mx-auto cursor-pointer"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Arma não encontrada? Cadastrar nova arma
-              </button>
-            </div>
+            {!isThirdParty && (
+              <div className="p-2 bg-slate-50 text-center border-t border-slate-100">
+                <button
+                  type="button"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    setAddWeaponMember(member);
+                    setAddWeaponInitialSearch(searchInput);
+                    setShowAddWeaponModal(true);
+                  }}
+                  className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center justify-center gap-1 mx-auto cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  Arma não encontrada? Cadastrar nova arma
+                </button>
+              </div>
+            )}
           </div>
         )}
         </div>
@@ -2115,12 +2181,12 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
                   <th className="py-2.5 px-3 w-10 whitespace-nowrap">Sel</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">Atleta</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap min-w-[280px]">Arma & Origem (Própria ou Clube) *</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap min-w-[310px]">Arma & Origem (Própria, Clube ou Terceiro) *</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {displayedMembers.map(member => {
-                  const state = selectedAthletes[member.id] || { weaponId: '', checked: false };
+                  const state = selectedAthletes[member.id] || { weaponId: '', weaponSource: '' as const, checked: false };
                   const athleteWeapons = clubWeapons.filter(w => isWeaponLinkedToAthlete(w, member));
                   const searchInput = searchQueries[member.id] || '';
                   const results = searchResults[member.id] || [];
@@ -2147,10 +2213,10 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
                               onClick={() => setWeaponModalMemberId(member.id)}
                               className={`text-[11px] font-bold underline underline-offset-2 cursor-pointer ${state.weaponId ? 'text-emerald-600' : 'text-blue-600'}`}
                             >
-                              {state.weaponId && state.weaponSource ? `Arma: ${state.weaponSource === 'clube' ? 'Clube' : 'Própria'} ✓` : 'Selecionar arma & origem *'}
+                              {state.weaponId && state.weaponSource ? `Arma: ${state.weaponSource === 'clube' ? 'Clube' : state.weaponSource === 'terceiro' ? 'Terceiro' : 'Própria'} ✓` : 'Selecionar arma & origem *'}
                             </button>
                           ) : (
-                            <div className="max-w-xs">
+                            <div className="max-w-sm">
                               {renderWeaponFields(member, state, athleteWeapons, searchInput, results, searching)}
                             </div>
                           )
@@ -2193,7 +2259,7 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
       {weaponModalMemberId && (() => {
         const modalMember = members.find(m => m.id === weaponModalMemberId);
         if (!modalMember) return null;
-        const modalState = selectedAthletes[modalMember.id] || { weaponId: '', checked: false };
+        const modalState = selectedAthletes[modalMember.id] || { weaponId: '', weaponSource: '' as const, checked: false };
         const modalAthleteWeapons = clubWeapons.filter(w => isWeaponLinkedToAthlete(w, modalMember));
         const modalSearchInput = searchQueries[modalMember.id] || '';
         const modalResults = searchResults[modalMember.id] || [];
@@ -2321,7 +2387,14 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
           handleSelectWeapon(targetId, w.id);
           setSearchQueries(prev => ({ ...prev, [targetId]: label }));
           setSearchResults(prev => ({ ...prev, [targetId]: [] }));
-          setSelectedAthletes(prev => ({ ...prev, [targetId]: { weaponId: w.id, checked: true } }));
+          setSelectedAthletes(prev => ({
+            ...prev,
+            [targetId]: {
+              weaponId: w.id,
+              weaponSource: prev[targetId]?.weaponSource === 'clube' ? 'clube' : 'propria',
+              checked: true,
+            },
+          }));
           setOpenWeaponFieldId(null);
           if (onRefreshData) onRefreshData();
         }}
@@ -3660,7 +3733,7 @@ type EnrichedRegistration = {
   modalityName?: string; seriesCount?: number; shotsPerSeries?: number;
   evaluationType?: string; weaponId?: string; weaponModel?: string; weaponSerial?: string;
   weaponNumber?: string; weaponSigma?: string; weaponCaliber?: string;
-  weaponSource?: 'propria' | 'clube' | string;
+  weaponSource?: 'propria' | 'clube' | 'terceiro' | string;
   totalPoints?: number; dataExecucao?: string; horaExecucao?: string; horaSaida?: string;
   seriesPontos?: any[]; seriesTempos?: any[];
   ownAmmoShots?: number; clubAmmoShots?: number; clubAmmoType?: 'nova' | 'recarga';
@@ -3748,7 +3821,7 @@ function CadastrarResultadosPanel({
   const [clubAmmoShots, setClubAmmoShots] = React.useState<number | string>('');
   const [clubAmmoType, setClubAmmoType] = React.useState<'nova' | 'recarga'>('recarga');
   const [weaponId, setWeaponId] = React.useState<string>('');
-  const [weaponSource, setWeaponSource] = React.useState<'propria' | 'clube'>('propria');
+  const [weaponSource, setWeaponSource] = React.useState<'propria' | 'clube' | 'terceiro'>('propria');
   const [seriesData, setSeriesData] = React.useState<Array<Record<string,string>>>([]);
   const [saving, setSaving] = React.useState(false);
   const [success, setSuccess] = React.useState('');
@@ -3966,7 +4039,7 @@ function CadastrarResultadosPanel({
     setClubAmmoShots(reg.clubAmmoShots ? String(reg.clubAmmoShots) : '');
     setClubAmmoType(reg.clubAmmoType || 'recarga');
     setWeaponId(reg.weaponId || '');
-    setWeaponSource((reg.weaponSource as 'propria' | 'clube') || 'propria');
+    setWeaponSource((reg.weaponSource as 'propria' | 'clube' | 'terceiro') || 'propria');
   };
 
   const updateCell = (serieIdx: number, zone: string, val: string) => {
@@ -4543,9 +4616,11 @@ function CadastrarResultadosPanel({
                               <span className={`text-[8.5px] px-1.5 py-0.2 rounded font-sans font-bold uppercase ${
                                 r.weaponSource === 'clube'
                                   ? (isSelected ? 'bg-purple-200 text-purple-900' : 'bg-purple-50 text-purple-700 border border-purple-200')
-                                  : (isSelected ? 'bg-blue-200 text-blue-900' : 'bg-blue-50 text-blue-700 border border-blue-200')
+                                  : r.weaponSource === 'terceiro'
+                                    ? (isSelected ? 'bg-amber-200 text-amber-900' : 'bg-amber-50 text-amber-700 border border-amber-200')
+                                    : (isSelected ? 'bg-blue-200 text-blue-900' : 'bg-blue-50 text-blue-700 border border-blue-200')
                               }`}>
-                                {r.weaponSource === 'clube' ? 'Clube' : 'Própria'}
+                                {r.weaponSource === 'clube' ? 'Clube' : r.weaponSource === 'terceiro' ? 'Terceiro' : 'Própria'}
                               </span>
                             </div>
                           )}
@@ -4608,9 +4683,11 @@ function CadastrarResultadosPanel({
                       <span className={`text-[9.5px] px-2 py-0.5 rounded-md font-sans font-bold uppercase ${
                         weaponSource === 'clube'
                           ? 'bg-purple-500/30 text-purple-200 border border-purple-400/30'
-                          : 'bg-blue-500/30 text-blue-200 border border-blue-400/30'
+                          : weaponSource === 'terceiro'
+                            ? 'bg-amber-500/30 text-amber-200 border border-amber-400/30'
+                            : 'bg-blue-500/30 text-blue-200 border border-blue-400/30'
                       }`}>
-                        {weaponSource === 'clube' ? '🏛️ Arma do clube' : '👤 Arma própria'}
+                        {weaponSource === 'clube' ? '🏛️ Arma do clube' : weaponSource === 'terceiro' ? '👥 Arma de terceiro' : '👤 Arma própria'}
                       </span>
                     </p>
                   </div>
@@ -4637,9 +4714,11 @@ function CadastrarResultadosPanel({
                       <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
                         weaponSource === 'clube'
                           ? 'bg-purple-100 text-purple-800 border-purple-200'
-                          : 'bg-blue-100 text-blue-800 border-blue-200'
+                          : weaponSource === 'terceiro'
+                            ? 'bg-amber-100 text-amber-800 border-amber-200'
+                            : 'bg-blue-100 text-blue-800 border-blue-200'
                       }`}>
-                        {weaponSource === 'clube' ? '🏛️ Arma do Clube' : '👤 Arma Própria'}
+                        {weaponSource === 'clube' ? '🏛️ Arma do Clube' : weaponSource === 'terceiro' ? '👥 Arma de Terceiro' : '👤 Arma Própria'}
                       </span>
                     </div>
 
@@ -4657,17 +4736,20 @@ function CadastrarResultadosPanel({
                               setWeaponId(newId);
                               const foundW = (weapons || []).find(w => w.id === newId);
                               if (foundW) {
-                                const isClub = foundW.ownerId === selectedReg.clubId || (foundW.ownerId ? foundW.ownerId.startsWith('club_') : false);
-                                setWeaponSource(isClub ? 'clube' : 'propria');
+                                const isClub = foundW.ownerType === 'clube' || foundW.ownerId === selectedReg.clubId || (foundW.ownerId ? foundW.ownerId.startsWith('club_') : false);
+                                const isOwn = foundW.ownerId === selectedReg.userId;
+                                setWeaponSource(isClub ? 'clube' : isOwn ? 'propria' : 'terceiro');
                               }
                             }}
                             className="w-full bg-white border border-slate-200 outline-none p-2.5 rounded-xl text-xs text-slate-800 font-semibold focus:border-blue-500 font-mono transition"
                           >
                             {athleteWeapons.map(w => {
-                              const isClub = w.ownerId === selectedReg.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false);
+                              const isClub = w.ownerType === 'clube' || w.ownerId === selectedReg.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false);
+                              const isOwn = w.ownerId === selectedReg.userId;
+                              const tag = isClub ? '[CLUBE]' : isOwn ? '[PRÓPRIA]' : '[TERCEIRO]';
                               return (
                                 <option key={w.id} value={w.id}>
-                                  {w.model} {w.caliber ? `(${w.caliber})` : ''} — Nº {w.weaponNumber || w.serialNumber || 'S/N'} {w.sigmaNumber ? `• SIGMA: ${w.sigmaNumber}` : ''} {isClub ? '[CLUBE]' : '[PRÓPRIA]'}
+                                  {w.model} {w.caliber ? `(${w.caliber})` : ''} — Nº {w.weaponNumber || w.serialNumber || 'S/N'} {w.sigmaNumber ? `• SIGMA: ${w.sigmaNumber}` : ''} {tag}
                                 </option>
                               );
                             })}
@@ -4679,35 +4761,47 @@ function CadastrarResultadosPanel({
                         )}
                       </div>
 
-                      {/* Seletor Obrigatório: Arma Própria vs Arma do Clube */}
+                      {/* Seletor Obrigatório: Arma Própria, Clube ou Terceiro */}
                       <div className="space-y-1">
                         <label className="text-[10px] font-bold text-slate-500 uppercase block">
                           Origem da Arma (Editar) <span className="text-red-500">*</span>
                         </label>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-1.5">
                           <button
                             type="button"
                             onClick={() => setWeaponSource('propria')}
-                            className={`py-2 px-3 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                            className={`py-2 px-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1 cursor-pointer ${
                               weaponSource === 'propria'
                                 ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
                                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                             }`}
                           >
-                            <UserIcon className="w-3.5 h-3.5" />
-                            <span>Arma própria</span>
+                            <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                            <span>Própria</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setWeaponSource('clube')}
-                            className={`py-2 px-3 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                            className={`py-2 px-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1 cursor-pointer ${
                               weaponSource === 'clube'
                                 ? 'bg-purple-700 border-purple-700 text-white shadow-xs'
                                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                             }`}
                           >
-                            <Landmark className="w-3.5 h-3.5" />
-                            <span>Arma do clube</span>
+                            <Landmark className="w-3.5 h-3.5 shrink-0" />
+                            <span>Clube</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setWeaponSource('terceiro')}
+                            className={`py-2 px-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1 cursor-pointer ${
+                              weaponSource === 'terceiro'
+                                ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
+                                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Users className="w-3.5 h-3.5 shrink-0" />
+                            <span>Terceiro</span>
                           </button>
                         </div>
                       </div>
@@ -5591,7 +5685,7 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
   const [members, setMembers] = React.useState<User[]>([]);
   const [clubWeapons, setClubWeapons] = React.useState<Weapon[]>([]);
   const [loadingMembers, setLoadingMembers] = React.useState(false);
-  const [selectedAthletes, setSelectedAthletes] = React.useState<Record<string, { weaponId: string; weaponSource: 'propria' | 'clube' | ''; checked: boolean }>>({});
+  const [selectedAthletes, setSelectedAthletes] = React.useState<Record<string, { weaponId: string; weaponSource: 'propria' | 'clube' | 'terceiro' | ''; checked: boolean }>>({});
   const [searchQueries, setSearchQueries] = React.useState<Record<string, string>>({});
   const [searchResults, setSearchResults] = React.useState<Record<string, Weapon[]>>({});
   const [searchingWeapon, setSearchingWeapon] = React.useState<Record<string, boolean>>({});
@@ -5694,37 +5788,68 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
   const handleToggle = (userId: string) => {
     const wasChecked = selectedAthletes[userId]?.checked || false;
     setSelectedAthletes(prev => {
-      const cur = prev[userId] || { weaponId: '', checked: false };
+      const cur = prev[userId] || { weaponId: '', weaponSource: '' as const, checked: false };
       return { ...prev, [userId]: { ...cur, checked: !cur.checked } };
     });
     if (!wasChecked && isMobile) {
       setWeaponModalMemberId(userId);
     }
   };
-  const handleIdscWeaponSource = (userId: string, weaponSource: 'propria' | 'clube') => {
+  const handleIdscWeaponSource = (userId: string, weaponSource: 'propria' | 'clube' | 'terceiro') => {
+    const prevCurrent = selectedAthletes[userId];
+    const switchedThirdParty = (prevCurrent?.weaponSource === 'terceiro') !== (weaponSource === 'terceiro');
+    const shouldClearSelected = switchedThirdParty && Boolean(prevCurrent?.weaponId);
+
     setSelectedAthletes(prev => {
-      const cur = prev[userId] || { weaponId: '', weaponSource: '', checked: false };
-      return { ...prev, [userId]: { ...cur, weaponSource, checked: true } };
+      const cur = prev[userId] || { weaponId: '', weaponSource: '' as const, checked: false };
+      return {
+        ...prev,
+        [userId]: {
+          ...cur,
+          weaponId: shouldClearSelected ? '' : cur.weaponId,
+          weaponSource,
+          checked: true
+        }
+      };
     });
+
+    if (shouldClearSelected) {
+      setSearchQueries(prev => ({ ...prev, [userId]: '' }));
+      setSearchResults(prev => ({ ...prev, [userId]: [] }));
+    } else if (switchedThirdParty) {
+      const existingQuery = (searchQueries[userId] || '').trim();
+      if (existingQuery.length >= 2) {
+        handleSearchWeapon(userId, existingQuery, weaponSource);
+      }
+    }
   };
 
   const handleWeapon = (userId: string, weaponId: string) => {
     setSelectedAthletes(prev => {
-      const cur = prev[userId] || { weaponId: '', weaponSource: '', checked: false };
+      const cur = prev[userId] || { weaponId: '', weaponSource: '' as const, checked: false };
       return { ...prev, [userId]: { ...cur, weaponId, checked: true } };
     });
   };
 
-  const handleSearchWeapon = async (userId: string, q: string) => {
+  const handleSearchWeapon = async (userId: string, q: string, sourceOverride?: 'propria' | 'clube' | 'terceiro' | '') => {
     setSearchQueries(prev => ({ ...prev, [userId]: q }));
+    if (sourceOverride === undefined) {
+      setSelectedAthletes(prev => {
+        const cur = prev[userId];
+        if (!cur?.weaponId) return prev;
+        return { ...prev, [userId]: { ...cur, weaponId: '' } };
+      });
+    }
     if (q.trim().length < 2) {
       setSearchResults(prev => ({ ...prev, [userId]: [] }));
       return;
     }
+    const effectiveSource = sourceOverride !== undefined ? sourceOverride : (selectedAthletes[userId]?.weaponSource || '');
+    const exactParam = effectiveSource === 'terceiro' ? '&exactOnly=1' : '';
     setSearchingWeapon(prev => ({ ...prev, [userId]: true }));
     try {
       const token = localStorage.getItem('gg_token');
-      const r = await fetch(`/api/weapons/search?q=${encodeURIComponent(q)}&targetUserId=${encodeURIComponent(userId)}`, {
+      const r = await fetch(`/api/weapons/search?q=${encodeURIComponent(q)}&targetUserId=${encodeURIComponent(userId)}${exactParam}`, {
         headers: {
           ...(token ? { 'Authorization': `Bearer ${token}` } : {}),
           'x-user-id': currentUser?.id || ''
@@ -5740,13 +5865,20 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
   };
 
   // Compartilhado entre a célula inline (desktop) e o popup de arma (mobile)
-  const renderWeaponFields = (member: User, state: { weaponId: string; weaponSource: 'propria' | 'clube' | ''; checked: boolean }, athleteWeapons: Weapon[], searchInput: string, results: Weapon[], searching: boolean) => {
+  const renderWeaponFields = (member: User, state: { weaponId: string; weaponSource: 'propria' | 'clube' | 'terceiro' | ''; checked: boolean }, athleteWeapons: Weapon[], searchInput: string, results: Weapon[], searching: boolean) => {
     const isOpen = openWeaponFieldId === member.id;
-    const filteredOwn = filterSelectableWeapons(athleteWeapons, member, searchInput).linked;
-    const extraResults = results.filter(
-      w => !filteredOwn.some(fw => fw.id === w.id) &&
-           (isWeaponLinkedToAthlete(w, member) || matchesExactWeaponIdentifier(w, searchInput))
-    );
+    const isThirdParty = state.weaponSource === 'terceiro';
+    const filteredOwn = isThirdParty ? [] : filterSelectableWeapons(athleteWeapons, member, searchInput).linked;
+    const thirdPartyFiltered = isThirdParty
+      ? filterThirdPartyWeapons([...clubWeapons, ...results], member, searchInput)
+      : { thirdParty: [] as Weapon[], matchedOwn: [] as Weapon[] };
+    const extraResults = isThirdParty
+      ? thirdPartyFiltered.thirdParty
+      : results.filter(
+          w => !filteredOwn.some(fw => fw.id === w.id) &&
+               (isWeaponLinkedToAthlete(w, member) || matchesExactWeaponIdentifier(w, searchInput))
+        );
+    const matchedOwnInThirdParty = isThirdParty && thirdPartyFiltered.matchedOwn.length > 0 && extraResults.length === 0;
 
     const selectWeapon = (w: Weapon, label: string) => {
       handleWeapon(member.id, w.id);
@@ -5757,7 +5889,7 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
 
     return (
       <div className="space-y-1.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => handleIdscWeaponSource(member.id, 'propria')}
@@ -5782,11 +5914,32 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
             <span>🏛️</span>
             <span>Clube</span>
           </button>
+          <button
+            type="button"
+            onClick={() => handleIdscWeaponSource(member.id, 'terceiro')}
+            className={`flex-1 py-1 px-1.5 rounded-lg border text-[10px] font-bold transition flex items-center justify-center gap-1 cursor-pointer ${
+              state.weaponSource === 'terceiro'
+                ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <span>👥</span>
+            <span>Terceiro</span>
+          </button>
         </div>
+        {isThirdParty && (
+          <p className="text-[10px] text-amber-700 font-medium leading-tight">
+            Somente arma já cadastrada no sistema (pesquise pelo Nº Série ou SIGMA exato).
+          </p>
+        )}
         <div className="relative">
           <input
             type="text"
-            placeholder="Suas armas ou Nº Série / SIGMA completo..."
+            placeholder={
+              isThirdParty
+                ? 'Digite Nº de Série ou SIGMA exato da arma...'
+                : 'Suas armas ou Nº Série / SIGMA completo...'
+            }
             value={searchInput}
             onFocus={() => setOpenWeaponFieldId(member.id)}
             onChange={e => handleSearchWeapon(member.id, e.target.value)}
@@ -5802,23 +5955,31 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
                 <div className="text-[11px] text-slate-500 font-medium">
                   {searching
                     ? 'Buscando...'
-                    : (searchInput
-                        ? `Nenhuma arma vinculada encontrada para "${searchInput}". Para arma não vinculada, digite o Nº de Série completo ou Nº SIGMA completo.`
-                        : 'Nenhuma arma vinculada ao atleta. Para outra arma, digite o Nº de Série completo ou Nº SIGMA completo.')}
+                    : isThirdParty
+                      ? !searchInput.trim()
+                        ? 'Digite o Nº de Série completo ou Nº SIGMA completo da arma de terceiro já cadastrada no sistema.'
+                        : matchedOwnInThirdParty
+                          ? 'Esta arma está vinculada ao próprio atleta. Selecione a opção "Própria".'
+                          : `Nenhuma arma cadastrada encontrada com o Nº de Série ou SIGMA exato "${searchInput}". Arma de terceiro só é aceita se já estiver cadastrada no sistema.`
+                      : (searchInput
+                          ? `Nenhuma arma vinculada encontrada para "${searchInput}". Para arma não vinculada, digite o Nº de Série completo ou Nº SIGMA completo.`
+                          : 'Nenhuma arma vinculada ao atleta. Para outra arma, digite o Nº de Série completo ou Nº SIGMA completo.')}
                 </div>
-                <button
-                  type="button"
-                  onMouseDown={e => {
-                    e.preventDefault();
-                    setAddWeaponMember(member);
-                    setAddWeaponInitialSearch(searchInput);
-                    setShowAddWeaponModal(true);
-                  }}
-                  className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition flex items-center justify-center gap-1 mx-auto cursor-pointer shadow-xs"
-                >
-                  <PlusCircle className="w-3.5 h-3.5" />
-                  Cadastrar nova arma
-                </button>
+                {!isThirdParty && (
+                  <button
+                    type="button"
+                    onMouseDown={e => {
+                      e.preventDefault();
+                      setAddWeaponMember(member);
+                      setAddWeaponInitialSearch(searchInput);
+                      setShowAddWeaponModal(true);
+                    }}
+                    className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-1.5 px-3 rounded-lg transition flex items-center justify-center gap-1 mx-auto cursor-pointer shadow-xs"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Cadastrar nova arma
+                  </button>
+                )}
               </div>
             )}
             {filteredOwn.map(w => {
@@ -5885,8 +6046,8 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
               const serial = resolveWeaponSerial(w);
               const sigma = (w.sigmaNumber || '').trim() || 'N/A';
               const modelText = `${w.manufacturer || ''} ${w.model || ''} ${w.caliber ? `(${w.caliber})` : ''}`.trim();
-              const claimable = isWeaponClaimable(w);
-              const clubText = claimable
+              const claimable = !isThirdParty && isWeaponClaimable(w);
+              const clubText = isWeaponClaimable(w)
                 ? '• Sem CPF vinculado'
                 : (w.clubName ? `• Clube: ${w.clubName}` : (w.ownerName ? `• Atleta: ${w.ownerName}` : ''));
               const label = formatWeaponLabel(w);
@@ -5906,7 +6067,7 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
                     <div className="text-[10px] text-slate-600 font-medium truncate">
                       {modelText}{' '}
                       {clubText && (
-                        <span className={claimable ? 'text-amber-600 font-semibold' : ''}>{clubText}</span>
+                        <span className={isWeaponClaimable(w) ? 'text-amber-600 font-semibold' : ''}>{clubText}</span>
                       )}
                     </div>
                   </button>
@@ -5933,21 +6094,23 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
                 </div>
               );
             })}
-            <div className="p-2 bg-slate-50 text-center border-t border-slate-100">
-              <button
-                type="button"
-                onMouseDown={e => {
-                  e.preventDefault();
-                  setAddWeaponMember(member);
-                  setAddWeaponInitialSearch(searchInput);
-                  setShowAddWeaponModal(true);
-                }}
-                className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center justify-center gap-1 mx-auto cursor-pointer"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Arma não encontrada? Cadastrar nova arma
-              </button>
-            </div>
+            {!isThirdParty && (
+              <div className="p-2 bg-slate-50 text-center border-t border-slate-100">
+                <button
+                  type="button"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    setAddWeaponMember(member);
+                    setAddWeaponInitialSearch(searchInput);
+                    setShowAddWeaponModal(true);
+                  }}
+                  className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline flex items-center justify-center gap-1 mx-auto cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  Arma não encontrada? Cadastrar nova arma
+                </button>
+              </div>
+            )}
           </div>
         )}
         </div>
@@ -5957,14 +6120,14 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
 
   const handleSubmit = async () => {
     if (!courseId || !currentUser) return;
-    const list = (Object.entries(selectedAthletes) as [string, { weaponId: string; weaponSource: 'propria' | 'clube' | ''; checked: boolean }][])
+    const list = (Object.entries(selectedAthletes) as [string, { weaponId: string; weaponSource: 'propria' | 'clube' | 'terceiro' | ''; checked: boolean }][])
       .filter(([, d]) => d.checked)
       .map(([userId, d]) => {
         const m = members.find(mm => mm.id === userId);
         return { userId, weaponId: d.weaponId, weaponSource: d.weaponSource, crNumber: m?.crNumber || 'N/A' };
       });
     if (list.length === 0) { setError('Selecione pelo menos um atleta.'); return; }
-    if (list.some(a => !a.weaponId || !a.weaponSource)) { setError('Para cada atleta marcado, selecione a arma e se é "Arma própria" ou "Arma do clube".'); return; }
+    if (list.some(a => !a.weaponId || !a.weaponSource)) { setError('Para cada atleta marcado, selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".'); return; }
 
     setSaving(true); setError(''); setSuccess(null);
     try {
@@ -6062,12 +6225,12 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-400 font-mono text-[10px] uppercase">
                   <th className="py-2.5 px-3 w-10 whitespace-nowrap">Sel</th>
                   <th className="py-2.5 px-3 whitespace-nowrap">Atleta</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap min-w-[280px]">Arma & Origem (Própria ou Clube) *</th>
+                  <th className="py-2.5 px-3 whitespace-nowrap min-w-[310px]">Arma & Origem (Própria, Clube ou Terceiro) *</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {displayedMembers.map(member => {
-                  const state = selectedAthletes[member.id] || { weaponId: '', checked: false };
+                  const state = selectedAthletes[member.id] || { weaponId: '', weaponSource: '' as const, checked: false };
                   const athleteWeapons = clubWeapons.filter(w => isWeaponLinkedToAthlete(w, member));
                   return (
                     <tr key={member.id} className={state.checked ? 'bg-blue-50/20' : 'hover:bg-slate-50/50'}>
@@ -6087,12 +6250,12 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
                             <button
                               type="button"
                               onClick={() => setWeaponModalMemberId(member.id)}
-                              className={`text-[11px] font-bold underline underline-offset-2 cursor-pointer ${state.weaponId ? 'text-emerald-600' : 'text-blue-600'}`}
+                              className={`text-[11px] font-bold underline underline-offset-2 cursor-pointer ${state.weaponId && state.weaponSource ? 'text-emerald-600' : 'text-blue-600'}`}
                             >
-                              {state.weaponId ? 'Arma selecionada ✓ (trocar)' : 'Selecionar arma'}
+                              {state.weaponId && state.weaponSource ? `Arma: ${state.weaponSource === 'clube' ? 'Clube' : state.weaponSource === 'terceiro' ? 'Terceiro' : 'Própria'} ✓` : 'Selecionar arma & origem *'}
                             </button>
                           ) : (
-                            <div className="max-w-xs">
+                            <div className="max-w-sm">
                               {renderWeaponFields(member, state, athleteWeapons, searchQueries[member.id] || '', searchResults[member.id] || [], searchingWeapon[member.id] || false)}
                             </div>
                           )
@@ -6124,7 +6287,7 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
       {weaponModalMemberId && (() => {
         const modalMember = members.find(m => m.id === weaponModalMemberId);
         if (!modalMember) return null;
-        const modalState = selectedAthletes[modalMember.id] || { weaponId: '', checked: false };
+        const modalState = selectedAthletes[modalMember.id] || { weaponId: '', weaponSource: '' as const, checked: false };
         const modalAthleteWeapons = clubWeapons.filter(w => isWeaponLinkedToAthlete(w, modalMember));
         const modalSearchInput = searchQueries[modalMember.id] || '';
         const modalResults = searchResults[modalMember.id] || [];
@@ -6151,7 +6314,7 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
               <button
                 type="button"
                 onClick={() => setWeaponModalMemberId(null)}
-                disabled={!modalState.weaponId}
+                disabled={!modalState.weaponId || !modalState.weaponSource}
                 className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white text-xs py-2.5 rounded-xl font-bold transition cursor-pointer"
               >
                 Confirmar
@@ -6239,7 +6402,14 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
           handleWeapon(targetId, w.id);
           setSearchQueries(prev => ({ ...prev, [targetId]: label }));
           setSearchResults(prev => ({ ...prev, [targetId]: [] }));
-          setSelectedAthletes(prev => ({ ...prev, [targetId]: { weaponId: w.id, checked: true } }));
+          setSelectedAthletes(prev => ({
+            ...prev,
+            [targetId]: {
+              weaponId: w.id,
+              weaponSource: prev[targetId]?.weaponSource === 'clube' ? 'clube' : 'propria',
+              checked: true,
+            },
+          }));
           setOpenWeaponFieldId(null);
           if (onRefreshData) onRefreshData();
         }}
@@ -6362,7 +6532,7 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
   const [selectedReg, setSelectedReg] = React.useState<IdscEnrichedRegistration | null>(null);
 
   const [weaponId, setWeaponId] = React.useState<string>('');
-  const [weaponSource, setWeaponSource] = React.useState<'propria' | 'clube'>('propria');
+  const [weaponSource, setWeaponSource] = React.useState<'propria' | 'clube' | 'terceiro'>('propria');
   const [executionDate, setExecutionDate] = React.useState('');
   const [executionTime, setExecutionTime] = React.useState('');
   const [rawTimeInput, setRawTimeInput] = React.useState('');
@@ -6434,7 +6604,7 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
     setExecutionTime(reg.result?.executionTime || '');
     setRawTimeInput(reg.result?.rawTimeSeconds != null ? formatIdscTime(reg.result.rawTimeSeconds) : '');
     setWeaponId(reg.weaponId || '');
-    setWeaponSource((reg.weaponSource as 'propria' | 'clube') || 'propria');
+    setWeaponSource((reg.weaponSource as 'propria' | 'clube' | 'terceiro') || 'propria');
   };
 
   const updateTarget = (idx: number, field: keyof IdscTargetResult, value: string) => {
@@ -6562,9 +6732,13 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
                       <td className="py-2.5 px-3 text-slate-500 font-mono text-[11px]">
                         <div>{r.weaponModel} {r.weaponCaliber}</div>
                         <span className={`inline-block mt-0.5 text-[8.5px] px-1.5 py-0.2 rounded font-sans font-bold uppercase ${
-                          r.weaponSource === 'clube' ? 'bg-purple-50 text-purple-700 border border-purple-200' : 'bg-blue-50 text-blue-700 border border-blue-200'
+                          r.weaponSource === 'clube'
+                            ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                            : r.weaponSource === 'terceiro'
+                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                              : 'bg-blue-50 text-blue-700 border border-blue-200'
                         }`}>
-                          {r.weaponSource === 'clube' ? 'Clube' : 'Própria'}
+                          {r.weaponSource === 'clube' ? 'Clube' : r.weaponSource === 'terceiro' ? 'Terceiro' : 'Própria'}
                         </span>
                       </td>
                       <td className="py-2.5 px-3">
@@ -6587,9 +6761,13 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
                 <div className="text-[10px] text-slate-400 truncate flex items-center gap-1.5 mt-0.5">
                   <span>{r.weaponModel} {r.weaponCaliber}</span>
                   <span className={`text-[8.5px] px-1.5 py-0.2 rounded font-sans font-bold uppercase ${
-                    r.weaponSource === 'clube' ? 'bg-purple-50 text-purple-700 border border-purple-200' : 'bg-blue-50 text-blue-700 border border-blue-200'
+                    r.weaponSource === 'clube'
+                      ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                      : r.weaponSource === 'terceiro'
+                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                        : 'bg-blue-50 text-blue-700 border border-blue-200'
                   }`}>
-                    {r.weaponSource === 'clube' ? 'Clube' : 'Própria'}
+                    {r.weaponSource === 'clube' ? 'Clube' : r.weaponSource === 'terceiro' ? 'Terceiro' : 'Própria'}
                   </span>
                 </div>
                 <span className={`inline-block mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full border ${st.cls}`}>{st.text}</span>
@@ -6609,9 +6787,13 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
                 <p className="text-[11px] text-slate-600 font-mono mt-1 flex items-center gap-1.5 flex-wrap">
                   <span>Arma: <strong>{selectedIdscWeapon?.model || selectedReg.weaponModel || 'N/A'} {selectedIdscWeapon?.caliber || selectedReg.weaponCaliber ? `(${selectedIdscWeapon?.caliber || selectedReg.weaponCaliber})` : ''}</strong></span>
                   <span className={`text-[9px] px-1.5 py-0.2 rounded font-sans font-bold uppercase ${
-                    weaponSource === 'clube' ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-blue-100 text-blue-800 border border-blue-200'
+                    weaponSource === 'clube'
+                      ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                      : weaponSource === 'terceiro'
+                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                        : 'bg-blue-100 text-blue-800 border border-blue-200'
                   }`}>
-                    {weaponSource === 'clube' ? '🏛️ Arma do clube' : '👤 Arma própria'}
+                    {weaponSource === 'clube' ? '🏛️ Arma do clube' : weaponSource === 'terceiro' ? '👥 Arma de terceiro' : '👤 Arma própria'}
                   </span>
                 </p>
               </div>
@@ -6629,9 +6811,13 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
                     <span>Arma Utilizada e Origem da Arma</span>
                   </div>
                   <span className={`text-[9.5px] font-bold px-2 py-0.5 rounded-full border ${
-                    weaponSource === 'clube' ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-blue-100 text-blue-800 border border-blue-200'
+                    weaponSource === 'clube'
+                      ? 'bg-purple-100 text-purple-800 border border-purple-200'
+                      : weaponSource === 'terceiro'
+                        ? 'bg-amber-100 text-amber-800 border border-amber-200'
+                        : 'bg-blue-100 text-blue-800 border border-blue-200'
                   }`}>
-                    {weaponSource === 'clube' ? '🏛️ Arma do Clube' : '👤 Arma Própria'}
+                    {weaponSource === 'clube' ? '🏛️ Arma do Clube' : weaponSource === 'terceiro' ? '👥 Arma de Terceiro' : '👤 Arma Própria'}
                   </span>
                 </div>
 
@@ -6648,17 +6834,20 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
                           setWeaponId(newId);
                           const foundW = (weapons || []).find(w => w.id === newId);
                           if (foundW) {
-                            const isClub = foundW.ownerId === selectedReg.clubId || (foundW.ownerId ? foundW.ownerId.startsWith('club_') : false);
-                            setWeaponSource(isClub ? 'clube' : 'propria');
+                            const isClub = foundW.ownerType === 'clube' || foundW.ownerId === selectedReg.clubId || (foundW.ownerId ? foundW.ownerId.startsWith('club_') : false);
+                            const isOwn = foundW.ownerId === selectedReg.userId;
+                            setWeaponSource(isClub ? 'clube' : isOwn ? 'propria' : 'terceiro');
                           }
                         }}
                         className="w-full bg-white border border-slate-200 outline-none p-2 rounded-xl text-xs text-slate-800 font-semibold focus:border-blue-500 font-mono transition"
                       >
                         {idscAthleteWeapons.map(w => {
-                          const isClub = w.ownerId === selectedReg.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false);
+                          const isClub = w.ownerType === 'clube' || w.ownerId === selectedReg.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false);
+                          const isOwn = w.ownerId === selectedReg.userId;
+                          const tag = isClub ? '[CLUBE]' : isOwn ? '[PRÓPRIA]' : '[TERCEIRO]';
                           return (
                             <option key={w.id} value={w.id}>
-                              {w.model} {w.caliber ? `(${w.caliber})` : ''} — Nº {w.weaponNumber || w.serialNumber || 'S/N'} {w.sigmaNumber ? `• SIGMA: ${w.sigmaNumber}` : ''} {isClub ? '[CLUBE]' : '[PRÓPRIA]'}
+                              {w.model} {w.caliber ? `(${w.caliber})` : ''} — Nº {w.weaponNumber || w.serialNumber || 'S/N'} {w.sigmaNumber ? `• SIGMA: ${w.sigmaNumber}` : ''} {tag}
                             </option>
                           );
                         })}
@@ -6674,30 +6863,42 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
                     <label className="text-[10px] font-bold text-slate-500 uppercase block">
                       Origem da Arma (Editar) <span className="text-red-500">*</span>
                     </label>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-1.5">
                       <button
                         type="button"
                         onClick={() => setWeaponSource('propria')}
-                        className={`py-1.5 px-2.5 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`py-1.5 px-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1 cursor-pointer ${
                           weaponSource === 'propria'
                             ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
                             : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        <UserIcon className="w-3.5 h-3.5" />
-                        <span>Arma própria</span>
+                        <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Própria</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setWeaponSource('clube')}
-                        className={`py-1.5 px-2.5 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        className={`py-1.5 px-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1 cursor-pointer ${
                           weaponSource === 'clube'
                             ? 'bg-purple-700 border-purple-700 text-white shadow-xs'
                             : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
-                        <Landmark className="w-3.5 h-3.5" />
-                        <span>Arma do clube</span>
+                        <Landmark className="w-3.5 h-3.5 shrink-0" />
+                        <span>Clube</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWeaponSource('terceiro')}
+                        className={`py-1.5 px-2 text-xs font-bold rounded-xl border transition flex items-center justify-center gap-1 cursor-pointer ${
+                          weaponSource === 'terceiro'
+                            ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5 shrink-0" />
+                        <span>Terceiro</span>
                       </button>
                     </div>
                   </div>

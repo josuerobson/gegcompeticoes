@@ -157,3 +157,33 @@ export function filterSelectableWeapons<T extends SelectableWeaponFields>(
   }
   return { linked, exactUnlinked, all: [...linked, ...exactUnlinked] };
 }
+
+/**
+ * Filtra armas para o modo "Arma de terceiro":
+ * - Nunca exibe listagem livre nem armas vinculadas ao próprio atleta.
+ * - Aceita SOMENTE armas já cadastradas encontradas por correspondência EXATA
+ *   do Nº de Série completo ou Nº SIGMA completo.
+ * - Também retorna `matchedOwn` caso o código exato digitado pertença ao próprio atleta,
+ *   permitindo orientar o usuário a selecionar "Própria".
+ */
+export function filterThirdPartyWeapons<T extends SelectableWeaponFields>(
+  weaponsList: T[],
+  athlete: WeaponTargetAthlete | null | undefined,
+  rawQuery: string | null | undefined
+): { thirdParty: T[]; matchedOwn: T[] } {
+  const thirdParty: T[] = [];
+  const matchedOwn: T[] = [];
+  const seen = new Set<string>();
+  for (const w of weaponsList || []) {
+    if (!w) continue;
+    if (w.id && seen.has(w.id)) continue;
+    if (!matchesExactWeaponIdentifier(w, rawQuery)) continue;
+    if (w.id) seen.add(w.id);
+    if (isWeaponLinkedToAthlete(w, athlete)) {
+      matchedOwn.push(w);
+    } else {
+      thirdParty.push(w);
+    }
+  }
+  return { thirdParty, matchedOwn };
+}

@@ -255,10 +255,14 @@ export default function ClubReportsViewer({
 
       if (shotsCount === null || isNaN(shotsCount) || shotsCount <= 0) return;
 
-      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube'), tem prioridade absoluta
-      const isClubWeapon = reg?.weaponSource
-        ? reg.weaponSource === 'clube'
-        : (w.ownerId === athlete.id ? false : (w.ownerId === athlete.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)));
+      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube' | 'terceiro'), tem prioridade absoluta
+      const weaponOwnerText = reg?.weaponSource === 'clube'
+        ? 'Clube'
+        : reg?.weaponSource === 'terceiro'
+          ? 'Terceiro'
+          : reg?.weaponSource === 'propria'
+            ? 'Própria'
+            : (w.ownerId === athlete.id ? 'Própria' : ((w.ownerId === athlete.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)) ? 'Clube' : 'Própria'));
 
       const { exitTimeFormatted, durationFormatted } = formatExitAndDuration(
         rawDate,
@@ -287,7 +291,7 @@ export default function ClubReportsViewer({
         permissionStatus: w.permissionStatus || (w.caliber?.includes('45') || w.caliber?.includes('9mm') ? 'Restrita' : 'Permitida'),
         sigma: w.sigmaNumber || w.serialNumber || athlete.crNumber || 'N/A',
         shotsCount,
-        weaponOwnerText: isClubWeapon ? 'Clube' : 'Própria',
+        weaponOwnerText,
         ammoOwnerText: (Number(reg?.clubAmmoShots) || 0) > 0 ? 'Clube' : 'Própria',
       });
     });
@@ -326,10 +330,14 @@ export default function ClubReportsViewer({
 
       if (shotsCount === null || isNaN(shotsCount) || shotsCount <= 0) return;
 
-      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube'), tem prioridade absoluta
-      const isClubWeapon = reg.weaponSource
-        ? reg.weaponSource === 'clube'
-        : (w.ownerId === athlete.id ? false : (w.ownerId === athlete.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)));
+      // Origem da arma da competição: se definida na inscrição do atleta ('propria' | 'clube' | 'terceiro'), tem prioridade absoluta
+      const weaponOwnerText = reg.weaponSource === 'clube'
+        ? 'Clube'
+        : reg.weaponSource === 'terceiro'
+          ? 'Terceiro'
+          : reg.weaponSource === 'propria'
+            ? 'Própria'
+            : (w.ownerId === athlete.id ? 'Própria' : ((w.ownerId === athlete.clubId || (w.ownerId ? w.ownerId.startsWith('club_') : false)) ? 'Clube' : 'Própria'));
 
       const { exitTimeFormatted, durationFormatted } = formatExitAndDuration(
         rawDate,
@@ -358,7 +366,7 @@ export default function ClubReportsViewer({
         permissionStatus: w.permissionStatus || (w.caliber?.includes('45') || w.caliber?.includes('9mm') ? 'Restrita' : 'Permitida'),
         sigma: w.sigmaNumber || w.serialNumber || athlete.crNumber || 'N/A',
         shotsCount,
-        weaponOwnerText: isClubWeapon ? 'Clube' : 'Própria',
+        weaponOwnerText,
         ammoOwnerText: (Number(reg?.clubAmmoShots) || 0) > 0 ? 'Clube' : 'Própria',
       });
     });
