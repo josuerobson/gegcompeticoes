@@ -57,22 +57,24 @@ function getAvoidBoundaries(wrapper: HTMLElement, scaleY: number): AvoidBoundary
     const rect = el.getBoundingClientRect();
     if (rect.height > 0) {
       boundaries.push({
-        top: Math.floor((rect.top - wrapperRect.top) * scaleY),
-        bottom: Math.ceil((rect.bottom - wrapperRect.top) * scaleY),
+        top: Math.round((rect.top - wrapperRect.top) * scaleY),
+        bottom: Math.round((rect.bottom - wrapperRect.top) * scaleY),
         isStrongAvoid: true
       });
     }
   });
 
-  // Elementos de texto comuns (parágrafos, blocos, tabelas)
-  const regularSelectors = ['p', 'table', 'li', 'blockquote'];
+  // Elementos de texto comuns (parágrafos, itens de lista, citações).
+  // Nota: 'table' é excluído intencionalmente pois suas linhas (tr/thead/tfoot) já são strongAvoid;
+  // incluir 'table' empurraria tabelas inteiras para a página seguinte gerando páginas vazias.
+  const regularSelectors = ['p', 'li', 'blockquote'];
   const regularElements = wrapper.querySelectorAll(regularSelectors.join(', '));
   regularElements.forEach(el => {
     const rect = el.getBoundingClientRect();
     if (rect.height > 0) {
       boundaries.push({
-        top: Math.floor((rect.top - wrapperRect.top) * scaleY),
-        bottom: Math.ceil((rect.bottom - wrapperRect.top) * scaleY),
+        top: Math.round((rect.top - wrapperRect.top) * scaleY),
+        bottom: Math.round((rect.bottom - wrapperRect.top) * scaleY),
         isStrongAvoid: false
       });
     }
@@ -126,22 +128,23 @@ function findSmartSliceHeight(
 
   const idealCutY = sourceY + maxSliceHeight;
   let candidateCutY = idealCutY;
+  let snappedToStrongBoundary = false;
 
-  // 1. Avalia limites DOM de elementos que devem ser mantidos inteiros (converge para não invadir bloco anterior)
-  for (let pass = 0; pass < 8; pass++) {
+  // 1. Avalia limites DOM de elementos que devem ser mantidos inteiros.
+  // Usa tolerância de 2px nas extremidades e encaixa exatamente em b.top (sem subtrair 2px),
+  // evitando efeito cascata em linhas <tr> adjacentes com border-collapse que esvaziava páginas.
+  for (let pass = 0; pass < 6; pass++) {
     let adjusted = false;
     for (const b of boundaries) {
-      // Se o elemento cruza a linha de corte candidata (inicia antes da quebra e termina depois dela)
-      if (b.top < candidateCutY && b.bottom > candidateCutY) {
-        // Se o elemento começou depois do início desta página
+      // Só considera corte real quando candidateCutY atravessa o miolo do elemento (>2px das bordas)
+      if (b.top < candidateCutY - 2 && b.bottom > candidateCutY + 2) {
         if (b.top > sourceY) {
           const spaceOnPage = b.top - sourceY;
-          // Se puxar a quebra para antes deste elemento deixar a página com conteúdo razoável
           const minHeightRequired = b.isStrongAvoid ? maxSliceHeight * 0.12 : maxSliceHeight * 0.35;
           if (spaceOnPage >= minHeightRequired) {
-            const nextCutY = Math.min(candidateCutY, b.top - 2);
-            if (nextCutY < candidateCutY) {
-              candidateCutY = nextCutY;
+            if (b.top < candidateCutY) {
+              candidateCutY = b.top;
+              if (b.isStrongAvoid) snappedToStrongBoundary = true;
               adjusted = true;
             }
           }
@@ -149,6 +152,12 @@ function findSmartSliceHeight(
       }
     }
     if (!adjusted) break;
+  }
+
+  // Se já encaixou exatamente no limite superior de um bloco strongAvoid (ex: entre duas <tr>
+  // ou logo acima de um bloco de assinatura), retorna esse ponto exato sem recuar mais 140px.
+  if (snappedToStrongBoundary && candidateCutY > sourceY) {
+    return Math.min(candidateCutY - sourceY, remainingHeight);
   }
 
   // 2. Refinamento por análise de pixels no canvas para achar uma linha 100% em branco (sem cortar fontes nem blocos protegidos)
@@ -168,7 +177,7 @@ function findSmartSliceHeight(
         // que não esteja no interior de nenhum bloco com proibição estrita de quebra
         for (let rowRel = searchHeight - 1; rowRel >= 0; rowRel--) {
           const safeY = minSearchY + rowRel;
-          const insideStrong = boundaries.some(b => b.isStrongAvoid && safeY > b.top && safeY < b.bottom);
+          const insideStrong = boundaries.some(b => b.isStrongAvoid && safeY > b.top + 2 && safeY < b.bottom - 2);
           if (insideStrong) continue;
           if (isRowBlank(imgData.data, canvas.width, rowRel, startX, endX)) {
             if (safeY > sourceY + 40) {

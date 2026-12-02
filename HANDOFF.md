@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(pdf): corrigir quebra de pagina e deixar assinatura unica Responsavel Legal no relatorio de check-ins` |
-| Data/hora | 2026-12-02T10:04:00-03:00 |
+| Mensagem | `fix(pdf): eliminar espacos em branco excessivos causados por cascata em linhas adjacentes de tabela` |
+| Data/hora | 2026-12-02T10:15:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Eliminação de Espaços em Branco Excessivos no Fatiador Inteligente de PDF (`src/utils/pdfDownloader.ts`)**:
+  - **Causa Raiz**: Com `border-collapse: collapse`, linhas `<tr>` adjacentes compartilham o mesmo pixel de fronteira (`tr[i-1].bottom === tr[i].top`). No loop de convergência anterior de `findSmartSliceHeight`, subtrair 2px (`b.top - 2`) somado a `Math.floor`/`Math.ceil` fazia cada iteração invadir o `<tr>` anterior em cascata (recuando ~7-8 linhas por página), deixando apenas 2 a 4 registros por página com metade da folha em branco.
+  - **Solução Implementada**:
+    1. Trocado `Math.floor`/`Math.ceil` por `Math.round` em `getAvoidBoundaries` e removido `'table'` de `regularSelectors` (mantendo `tr`, `thead`, `tfoot` em `strongSelectors`).
+    2. Em `findSmartSliceHeight`, só considera corte real quando `candidateCutY` atravessa o miolo do elemento (`b.top < candidateCutY - 2 && b.bottom > candidateCutY + 2`), encaixando exatamente em `b.top` (sem `- 2`).
+    3. Quando o corte já encaixou em um limite exato `strongAvoid` (fronteira entre duas `<tr>` ou topo do bloco `.closing-block`/assinatura), retorna `candidateCutY - sourceY` diretamente sem recuar outros 140px na varredura de pixels.
+  - **O que NÃO fazer no futuro**: Nunca subtrair pixels fixos de `b.top` ao iterar limites de `<tr>` adjacentes em tabelas com `border-collapse`, nem colocar `'table'` em `regularSelectors`.
 
 - **Correção da Quebra de Página e Assinatura Única no Relatório PDF de Check-ins (`CheckinsManager.tsx`, `src/utils/pdfDownloader.ts`)**:
   - **Problema**: No relatório PDF de check-ins (`exportCheckinsToPdf`), `.declaration-box` e `.signature-row` tinham `page-break-inside: avoid` apenas em `<style>` (fora da lista de seletores de `getAvoidBoundaries` em `pdfDownloader.ts`), fazendo a varredura de pixels brancos fatiar entre a linha da assinatura (fim da página) e o texto abaixo dela (início da próxima página). Além disso, o relatório exibia duas assinaturas e `sanitizePdfFilename` duplicava `_pdf_pdf.pdf`.
