@@ -14,6 +14,12 @@ import { pool, initDB } from './src/db.js';
 import { hashPassword, verifyPassword, signToken, verifyToken, setAuthSecret } from './src/auth.js';
 import { uploadDocument, getDocumentStream, storageEnabled } from './src/storage.js';
 import {
+  AthleteStageScoreEntry,
+  ScoringStageInfo,
+  computeAthleteAccumulatedScore,
+  getChampionshipScoringMeta,
+} from './src/utils/championshipScoring.js';
+import {
   getMercadoPagoConfig, mercadoPagoEnvFromToken, maskAccessToken,
   createPreference as mpCreatePreference, fetchPayment as mpFetchPayment,
   fetchAccountInfo as mpFetchAccountInfo, verifyWebhookSignature as mpVerifyWebhookSignature,
@@ -6250,9 +6256,15 @@ app.get('/api/rankings', async (req, res) => {
     const visibleClubIds = await getVisibleClubIds(tenant);
     // JOIN direto em vez de 1 SELECT por linha de stage_scores (era um N+1 que
     // chegava a levar +15s / milhares de round-trips em campeonatos grandes).
-    let query = `SELECT ss.*, COALESCE(u.full_name, ss.shooter_name) AS shooter_name, u.username as u_username, u.avatar_url as u_avatar_url FROM stage_scores ss
+    let query = `SELECT ss.*,
+        COALESCE(u.full_name, ss.shooter_name) AS shooter_name,
+        u.username as u_username, u.avatar_url as u_avatar_url,
+        r.score_x, r.score_p10, r.score_p9,
+        c.stages_count, c.qtd_etapas_consideradas, c.qtd_piores_descartar, c.qtd_melhores_descartar
+      FROM stage_scores ss
       JOIN championships c ON c.id = ss.championship_id
       LEFT JOIN users u ON u.id = ss.user_id
+      LEFT JOIN registrations r ON r.id = ss.registration_id
       WHERE c.club_id = ANY($1)`;
     const params: any[] = [visibleClubIds];
     let paramIdx = 2;
@@ -6267,9 +6279,96 @@ app.get('/api/rankings', async (req, res) => {
     }
 
     const scoresRes = await pool.query(query, params);
-    const scores = scoresRes.rows.map(row => ({ ...mapStageScore(row), uUsername: row.u_username, uAvatarUrl: avatarUrlFor(row.user_id, row.u_avatar_url) }));
+    const champIdsSet = new Set<string>();
+    const champConfigById: Record<string, { stagesCount?: number; qtdEtapasConsideradas?: number; qtdPioresDescartar?: number; qtdMelhoresDescartar?: number }> = {};
 
-    // Group scores by User and Modality
+    for (const row of scoresRes.rows) {
+      champIdsSet.add(row.championship_id);
+      if (!champConfigById[row.championship_id]) {
+        champConfigById[row.championship_id] = {
+          stagesCount: row.stages_count != null ? Number(row.stages_count) : undefined,
+          qtdEtapasConsideradas: row.qtd_etapas_consideradas != null ? Number(row.qtd_etapas_consideradas) : undefined,
+          qtdPioresDescartar: row.qtd_piores_descartar != null ? Number(row.qtd_piores_descartar) : undefined,
+          qtdMelhoresDescartar: row.qtd_melhores_descartar != null ? Number(row.qtd_melhores_descartar) : undefined,
+        };
+      }
+    }
+
+    const stagesByChampId: Record<string, ScoringStageInfo[]> = {};
+    const champIds = Array.from(champIdsSet);
+    if (champIds.length > 0) {
+      const stgRes = await pool.query(
+        `SELECT id, championship_id, stage_num, title, homologar_resultado, fator_multiplicacao_resultados
+         FROM stages
+         WHERE championship_id = ANY($1)
+         ORDER BY stage_num ASC`,
+        [champIds]
+      );
+      for (const s of stgRes.rows) {
+        if (!stagesByChampId[s.championship_id]) stagesByChampId[s.championship_id] = [];
+        stagesByChampId[s.championship_id].push({
+          id: s.id,
+          stageNum: Number(s.stage_num),
+          title: s.title,
+          homologarResultado: s.homologar_resultado,
+          fatorMultiplicacaoResultados: s.fator_multiplicacao_resultados != null ? Number(s.fator_multiplicacao_resultados) : 1,
+        });
+      }
+    }
+
+    // Group scores by Championship + User + Modality so each championship applies its own
+    // drop-best/drop-worst (after penultimate homologation) and final-stage multiplier rules.
+    const perChampMap: Record<string, {
+      championshipId: string;
+      userId: string;
+      username: string;
+      fullName: string;
+      avatarUrl: string;
+      modality: string;
+      stageEntries: Record<number, AthleteStageScoreEntry>;
+    }> = {};
+
+    const isBetterEntry = (a: AthleteStageScoreEntry, b: AthleteStageScoreEntry) => {
+      if (a.score !== b.score) return a.score > b.score;
+      if ((a.scoreX || 0) !== (b.scoreX || 0)) return (a.scoreX || 0) > (b.scoreX || 0);
+      if ((a.scoreP10 || 0) !== (b.scoreP10 || 0)) return (a.scoreP10 || 0) > (b.scoreP10 || 0);
+      return (a.scoreP9 || 0) > (b.scoreP9 || 0);
+    };
+
+    for (const row of scoresRes.rows) {
+      const s = mapStageScore(row);
+      const cKey = `${s.championshipId}::${s.userId}::${s.modality}`;
+      if (!perChampMap[cKey]) {
+        perChampMap[cKey] = {
+          championshipId: s.championshipId,
+          userId: s.userId,
+          username: row.u_username || 'Federado',
+          fullName: s.shooterName,
+          avatarUrl: avatarUrlFor(row.user_id, row.u_avatar_url) || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
+          modality: s.modality,
+          stageEntries: {},
+        };
+      }
+      const candidate: AthleteStageScoreEntry = {
+        stageNum: s.stageNum,
+        score: Number(s.score) || 0,
+        timeSeconds: s.timeSeconds || 0,
+        hitFactor: s.hitFactor || 0,
+        scoreX: Number(row.score_x) || 0,
+        scoreP10: Number(row.score_p10) || 0,
+        scoreP9: Number(row.score_p9) || 0,
+      };
+      const existing = perChampMap[cKey].stageEntries[s.stageNum];
+      if (!existing || isBetterEntry(candidate, existing)) {
+        perChampMap[cKey].stageEntries[s.stageNum] = candidate;
+      }
+    }
+
+    const metaByChampId: Record<string, ReturnType<typeof getChampionshipScoringMeta>> = {};
+    for (const cId of champIds) {
+      metaByChampId[cId] = getChampionshipScoringMeta(champConfigById[cId], stagesByChampId[cId] || []);
+    }
+
     const shooterMap: { [key: string]: {
       userId: string;
       username: string;
@@ -6277,38 +6376,48 @@ app.get('/api/rankings', async (req, res) => {
       avatarUrl: string;
       modality: string;
       totalScore: number;
+      scoreX: number;
+      scoreP10: number;
+      scoreP9: number;
       stageScores: { [stageNum: number]: number };
     }} = {};
 
-    for (const s of scores) {
-      const key = `${s.userId}_${s.modality}`;
-
+    for (const entry of Object.values(perChampMap)) {
+      const meta = metaByChampId[entry.championshipId];
+      const computed = computeAthleteAccumulatedScore(meta, entry.stageEntries);
+      const key = `${entry.userId}_${entry.modality}`;
       if (!shooterMap[key]) {
         shooterMap[key] = {
-          userId: s.userId,
-          username: s.uUsername || 'Federado',
-          fullName: s.shooterName,
-          avatarUrl: s.uAvatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
-          modality: s.modality,
+          userId: entry.userId,
+          username: entry.username,
+          fullName: entry.fullName,
+          avatarUrl: entry.avatarUrl,
+          modality: entry.modality,
           totalScore: 0,
-          stageScores: {}
+          scoreX: 0,
+          scoreP10: 0,
+          scoreP9: 0,
+          stageScores: {},
         };
       }
-
-      // Add stage score keeping the best score in case of reinscrições
-      shooterMap[key].stageScores[s.stageNum] = Math.max(shooterMap[key].stageScores[s.stageNum] || 0, s.score);
+      shooterMap[key].totalScore = Number((shooterMap[key].totalScore + computed.totalScore).toFixed(2));
+      shooterMap[key].scoreX += computed.scoreX;
+      shooterMap[key].scoreP10 += computed.scoreP10;
+      shooterMap[key].scoreP9 += computed.scoreP9;
+      for (const [stgNumStr, cell] of Object.entries(computed.stageCells)) {
+        if (cell.hasScore && !cell.dropped) {
+          const stgNum = Number(stgNumStr);
+          shooterMap[key].stageScores[stgNum] = Math.max(shooterMap[key].stageScores[stgNum] || 0, cell.effectiveScore);
+        }
+      }
     }
 
-    const results = Object.values(shooterMap).map(item => {
-      const vals = Object.values(item.stageScores);
-      const sum = vals.reduce((a, b) => a + b, 0);
-      return {
-        ...item,
-        totalScore: Number(sum.toFixed(2))
-      };
+    const sorted = Object.values(shooterMap).sort((a, b) => {
+      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+      if (b.scoreX !== a.scoreX) return b.scoreX - a.scoreX;
+      if (b.scoreP10 !== a.scoreP10) return b.scoreP10 - a.scoreP10;
+      return b.scoreP9 - a.scoreP9;
     });
-
-    const sorted = results.sort((a, b) => b.totalScore - a.totalScore);
     res.json({ rankings: sorted });
   } catch (err) {
     console.error('Fetch rankings database error:', err);
@@ -6348,28 +6457,81 @@ app.get('/api/feed/ranking-highlights', async (req, res) => {
       const modalityIds: string[] = Array.isArray(champ.modalities) ? champ.modalities : [];
       const modalityNames = Array.from(new Set(modalityIds.map(id => modalityNameById[id]).filter(Boolean)));
 
+      const champStagesRes = await pool.query(
+        `SELECT id, stage_num, title, homologar_resultado, fator_multiplicacao_resultados
+         FROM stages WHERE championship_id = $1 ORDER BY stage_num ASC`,
+        [champ.id]
+      );
+      const champScoringMeta = getChampionshipScoringMeta(
+        champ,
+        champStagesRes.rows.map(s => ({
+          id: s.id,
+          stageNum: Number(s.stage_num),
+          title: s.title,
+          homologarResultado: s.homologar_resultado,
+          fatorMultiplicacaoResultados: s.fator_multiplicacao_resultados != null ? Number(s.fator_multiplicacao_resultados) : 1,
+        }))
+      );
+
       for (const modalityName of modalityNames) {
         const scoresRes = await pool.query(
-          `SELECT ss.user_id, COALESCE(u.full_name, ss.shooter_name) AS shooter_name, ss.stage_num, ss.score, u.username, u.avatar_url
+          `SELECT ss.user_id, COALESCE(u.full_name, ss.shooter_name) AS shooter_name,
+                  ss.stage_num, ss.score, ss.time_seconds, ss.hit_factor,
+                  r.score_x, r.score_p10, r.score_p9,
+                  u.username, u.avatar_url
            FROM stage_scores ss
            JOIN users u ON u.id = ss.user_id
+           LEFT JOIN registrations r ON r.id = ss.registration_id
            WHERE ss.championship_id = $1 AND ss.modality = $2`,
           [champ.id, modalityName]
         );
         if (scoresRes.rows.length === 0) continue;
 
-        // Group by athlete, keep the best score per stage_num (handles re-inscrições), then sum
-        const byUser: Record<string, { userId: string; fullName: string; username: string; avatarUrl: string; stageScores: Record<number, number> }> = {};
+        // Group by athlete, keep the best score per stage_num (handles re-inscrições), then apply drop + multiplier rules
+        const byUser: Record<string, { userId: string; fullName: string; username: string; avatarUrl: string; stageEntries: Record<number, AthleteStageScoreEntry> }> = {};
         for (const r of scoresRes.rows) {
           if (!byUser[r.user_id]) {
-            byUser[r.user_id] = { userId: r.user_id, fullName: r.shooter_name, username: r.username, avatarUrl: avatarUrlFor(r.user_id, r.avatar_url), stageScores: {} };
+            byUser[r.user_id] = { userId: r.user_id, fullName: r.shooter_name, username: r.username, avatarUrl: avatarUrlFor(r.user_id, r.avatar_url), stageEntries: {} };
           }
-          byUser[r.user_id].stageScores[r.stage_num] = Math.max(byUser[r.user_id].stageScores[r.stage_num] || 0, Number(r.score));
+          const candidate: AthleteStageScoreEntry = {
+            stageNum: Number(r.stage_num),
+            score: Number(r.score) || 0,
+            timeSeconds: Number(r.time_seconds) || 0,
+            hitFactor: Number(r.hit_factor) || 0,
+            scoreX: Number(r.score_x) || 0,
+            scoreP10: Number(r.score_p10) || 0,
+            scoreP9: Number(r.score_p9) || 0,
+          };
+          const prev = byUser[r.user_id].stageEntries[candidate.stageNum];
+          const isBetter = !prev ||
+            candidate.score > prev.score ||
+            (candidate.score === prev.score && (
+              (candidate.scoreX || 0) > (prev.scoreX || 0) ||
+              ((candidate.scoreX || 0) === (prev.scoreX || 0) && (candidate.scoreP10 || 0) > (prev.scoreP10 || 0)) ||
+              ((candidate.scoreX || 0) === (prev.scoreX || 0) && (candidate.scoreP10 || 0) === (prev.scoreP10 || 0) && (candidate.scoreP9 || 0) > (prev.scoreP9 || 0))
+            ));
+          if (isBetter) {
+            byUser[r.user_id].stageEntries[candidate.stageNum] = candidate;
+          }
         }
 
         const ranked = Object.values(byUser)
-          .map(u => ({ ...u, totalScore: Number(Object.values(u.stageScores).reduce((a, b) => a + b, 0).toFixed(2)) }))
-          .sort((a, b) => b.totalScore - a.totalScore)
+          .map(u => {
+            const computed = computeAthleteAccumulatedScore(champScoringMeta, u.stageEntries);
+            return {
+              ...u,
+              totalScore: computed.totalScore,
+              scoreX: computed.scoreX,
+              scoreP10: computed.scoreP10,
+              scoreP9: computed.scoreP9,
+            };
+          })
+          .sort((a, b) => {
+            if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+            if (b.scoreX !== a.scoreX) return b.scoreX - a.scoreX;
+            if (b.scoreP10 !== a.scoreP10) return b.scoreP10 - a.scoreP10;
+            return b.scoreP9 - a.scoreP9;
+          })
           .map((u, idx) => ({ rank: idx + 1, userId: u.userId, fullName: u.fullName, username: u.username, avatarUrl: u.avatarUrl, totalScore: u.totalScore }))
           .filter(u => positions.includes(u.rank));
 

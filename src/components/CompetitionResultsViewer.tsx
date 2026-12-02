@@ -2,6 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { Championship, Stage, Modality, Registration, StageScore, Club, User } from '../types';
 import { Trophy, Calendar, Activity, ArrowLeft, FileSpreadsheet, FileText, Loader2 } from 'lucide-react';
 import { computeRevenueBreakdown, computeTodasEtapasPrize } from '../utils/championshipFinance';
+import {
+  AthleteStageScoreEntry,
+  ComputedStageCell,
+  computeAthleteAccumulatedScore,
+  formatStageCellForExport,
+  getChampionshipScoringMeta,
+} from '../utils/championshipScoring';
 import { exportResultsToExcel, exportResultsToPdf, exportAllModalitiesResultsToPdf, ModalityPdfSection } from '../utils/resultsExport';
 import { formatDisplayDate, getDateYear } from '../utils/dateUtils';
 
@@ -272,7 +279,98 @@ export function CompetitionResultsViewer({
   } else if (currentStage) {
     targetStages = [currentStage];
   }
+  targetStages = [...targetStages].sort((a, b) => a.stageNum - b.stageNum);
   const targetStageNums = new Set(targetStages.map(s => s.stageNum));
+  const scoringMeta = getChampionshipScoringMeta(currentChamp, targetStages);
+
+  type ConsolidatedScoreRow = {
+    userId: string;
+    shooterName: string;
+    clubName: string;
+    totalScore: number;
+    totalTime: number;
+    hitFactor: number;
+    scoreX: number;
+    scoreP10: number;
+    scoreP9: number;
+    stageCells: Record<number, ComputedStageCell>;
+  };
+
+  const buildConsolidatedList = (mod: Modality | undefined): ConsolidatedScoreRow[] => {
+    const scoresForMod = stageScores.filter(score =>
+      score.championshipId === selectedResultChampId &&
+      (score.modalityId ? score.modalityId === mod?.id : score.modality === mod?.name) &&
+      targetStageNums.has(score.stageNum)
+    );
+
+    const athleteStageBestMap: Record<string, Record<number, StageScore>> = {};
+    for (const score of scoresForMod) {
+      const uId = score.userId || (score.shooterName ? score.shooterName.trim().toLowerCase() : 'unknown');
+      if (!athleteStageBestMap[uId]) athleteStageBestMap[uId] = {};
+      const existing = athleteStageBestMap[uId][score.stageNum];
+      if (!existing || compareScorePerformance(score, existing, mod?.evaluationType) < 0) {
+        athleteStageBestMap[uId][score.stageNum] = score;
+      }
+    }
+
+    const rows: ConsolidatedScoreRow[] = [];
+    for (const [, stageMap] of Object.entries(athleteStageBestMap)) {
+      const bestStageList = Object.values(stageMap);
+      if (bestStageList.length === 0) continue;
+
+      const firstScore = bestStageList[0];
+      const u = users.find(usr => usr.id === firstScore.userId);
+      const cName = clubs.find(c => c.id === u?.clubId)?.name || '-';
+
+      const entryMap: Record<number, AthleteStageScoreEntry> = {};
+      for (const score of bestStageList) {
+        const reg = registrations.find(r => r.id === score.registrationId);
+        entryMap[score.stageNum] = {
+          stageNum: score.stageNum,
+          score: score.score || 0,
+          timeSeconds: score.timeSeconds || 0,
+          hitFactor: score.hitFactor || 0,
+          scoreX: reg?.scoreX || 0,
+          scoreP10: reg?.scoreP10 || 0,
+          scoreP9: reg?.scoreP9 || 0,
+        };
+      }
+
+      const computed = computeAthleteAccumulatedScore(scoringMeta, entryMap, mod?.evaluationType);
+      rows.push({
+        userId: firstScore.userId,
+        shooterName: firstScore.shooterName,
+        clubName: cName,
+        totalScore: computed.totalScore,
+        totalTime: computed.totalTime,
+        hitFactor: computed.hitFactor,
+        scoreX: computed.scoreX,
+        scoreP10: computed.scoreP10,
+        scoreP9: computed.scoreP9,
+        stageCells: computed.stageCells,
+      });
+    }
+
+    return rows.sort((a, b) => {
+      if (mod?.evaluationType === 'tempo') {
+        return a.totalTime - b.totalTime;
+      } else if (mod?.evaluationType === 'pontuacao_tempo') {
+        return b.hitFactor - a.hitFactor;
+      } else {
+        if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
+        if (b.scoreX !== a.scoreX) return b.scoreX - a.scoreX;
+        if (b.scoreP10 !== a.scoreP10) return b.scoreP10 - a.scoreP10;
+        if (b.scoreP9 !== a.scoreP9) return b.scoreP9 - a.scoreP9;
+        return 0;
+      }
+    });
+  };
+
+  const formatStageHeaderForExport = (stg: Stage) => {
+    const base = stg.title || `${stg.stageNum}ª ET`;
+    const mult = scoringMeta.multipliersByStageNum[stg.stageNum] ?? 1;
+    return mult !== 1 ? `${base} (×${mult})` : base;
+  };
 
   // Medal determination
 // getAthleteMedal definido acima no escopo compartilhado
@@ -348,73 +446,8 @@ export function CompetitionResultsViewer({
 
       for (const mod of champModalities) {
         if (isAllOption) {
-          // Lógica acumulada para esta modalidade
-          const scoresForMod = stageScores.filter(score =>
-            score.championshipId === selectedResultChampId &&
-            (score.modalityId ? score.modalityId === mod.id : score.modality === mod.name) &&
-            targetStageNums.has(score.stageNum)
-          );
-
-          const athleteStageBestMap: Record<string, Record<number, StageScore>> = {};
-          for (const score of scoresForMod) {
-            const uId = score.userId || (score.shooterName ? score.shooterName.trim().toLowerCase() : 'unknown');
-            if (!athleteStageBestMap[uId]) athleteStageBestMap[uId] = {};
-            const existing = athleteStageBestMap[uId][score.stageNum];
-            if (!existing || compareScorePerformance(score, existing, mod.evaluationType) < 0) {
-              athleteStageBestMap[uId][score.stageNum] = score;
-            }
-          }
-
-          const userMap: Record<string, any> = {};
-          for (const [uId, stageMap] of Object.entries(athleteStageBestMap)) {
-            const bestStageList = Object.values(stageMap);
-            if (bestStageList.length === 0) continue;
-            const firstScore = bestStageList[0];
-            const u = users.find(usr => usr.id === firstScore.userId);
-            const cName = clubs.find(c => c.id === u?.clubId)?.name || '-';
-
-            userMap[uId] = {
-              userId: firstScore.userId,
-              shooterName: firstScore.shooterName,
-              clubName: cName,
-              totalScore: 0,
-              totalTime: 0,
-              hitFactor: 0,
-              scoreX: 0,
-              scoreP10: 0,
-              scoreP9: 0,
-              stageScores: {},
-            };
-
-            for (const score of bestStageList) {
-              userMap[uId].stageScores[score.stageNum] = score.score;
-              userMap[uId].totalScore += (score.score || 0);
-              userMap[uId].totalTime += (score.timeSeconds || 0);
-              if (score.hitFactor) {
-                userMap[uId].hitFactor = Math.max(userMap[uId].hitFactor, score.hitFactor);
-              }
-              const reg = registrations.find(r => r.id === score.registrationId);
-              if (reg) {
-                userMap[uId].scoreX += (reg.scoreX || 0);
-                userMap[uId].scoreP10 += (reg.scoreP10 || 0);
-                userMap[uId].scoreP9 += (reg.scoreP9 || 0);
-              }
-            }
-          }
-
-          const consolidatedList = Object.values(userMap).sort((a, b) => {
-            if (mod.evaluationType === 'tempo') {
-              return a.totalTime - b.totalTime;
-            } else if (mod.evaluationType === 'pontuacao_tempo') {
-              return b.hitFactor - a.hitFactor;
-            } else {
-              if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
-              if (b.scoreX !== a.scoreX) return b.scoreX - a.scoreX;
-              if (b.scoreP10 !== a.scoreP10) return b.scoreP10 - a.scoreP10;
-              if (b.scoreP9 !== a.scoreP9) return b.scoreP9 - a.scoreP9;
-              return 0;
-            }
-          });
+          // Lógica acumulada para esta modalidade (com descartes e fator de multiplicação)
+          const consolidatedList = buildConsolidatedList(mod);
 
           const targetStageIds = targetStages.map(s => s.id);
           const stageModRegs = registrations.filter(
@@ -433,7 +466,7 @@ export function CompetitionResultsViewer({
             'Pos',
             'Atleta',
             'Clube',
-            ...targetStages.map(stg => stg.title || `${stg.stageNum}ª ET`),
+            ...targetStages.map(formatStageHeaderForExport),
             'Resultado Acumulado',
             'Desempates',
             'Premiação'
@@ -445,7 +478,7 @@ export function CompetitionResultsViewer({
               `${index + 1}º`,
               item.shooterName,
               item.clubName,
-              ...targetStages.map(stg => (item.stageScores[stg.stageNum] !== undefined ? item.stageScores[stg.stageNum] : '-')),
+              ...targetStages.map(stg => formatStageCellForExport(item.stageCells[stg.stageNum])),
               mod.evaluationType === 'tempo'
                 ? `${item.totalTime}s`
                 : mod.evaluationType === 'pontuacao_tempo'
@@ -633,97 +666,7 @@ export function CompetitionResultsViewer({
 
   // --- Lógica para opção Acumulada "Todas as Etapas" ---
   if (isAllOption) {
-    type ConsolidatedScore = {
-      userId: string;
-      shooterName: string;
-      clubName: string;
-      totalScore: number;
-      totalTime: number;
-      hitFactor: number;
-      scoreX: number;
-      scoreP10: number;
-      scoreP9: number;
-      stageScores: Record<number, number>;
-    };
-
-    const scoresForMod = stageScores.filter(score =>
-      score.championshipId === selectedResultChampId &&
-      (score.modalityId ? score.modalityId === currentMod?.id : score.modality === currentMod?.name) &&
-      targetStageNums.has(score.stageNum)
-    );
-
-    // Group by athlete and stage to pick only the best score per stage for each athlete (reinscrições)
-    const athleteStageBestMap: Record<string, Record<number, StageScore>> = {};
-    for (const score of scoresForMod) {
-      const uId = score.userId || (score.shooterName ? score.shooterName.trim().toLowerCase() : 'unknown');
-      if (!athleteStageBestMap[uId]) {
-        athleteStageBestMap[uId] = {};
-      }
-      const existing = athleteStageBestMap[uId][score.stageNum];
-      if (!existing) {
-        athleteStageBestMap[uId][score.stageNum] = score;
-      } else {
-        if (compareScorePerformance(score, existing) < 0) {
-          athleteStageBestMap[uId][score.stageNum] = score;
-        }
-      }
-    }
-
-    const userMap: Record<string, ConsolidatedScore> = {};
-
-    for (const [uId, stageMap] of Object.entries(athleteStageBestMap)) {
-      const bestStageList = Object.values(stageMap);
-      if (bestStageList.length === 0) continue;
-
-      const firstScore = bestStageList[0];
-      const u = users.find(usr => usr.id === firstScore.userId);
-      const cName = clubs.find(c => c.id === u?.clubId)?.name || '-';
-
-      userMap[uId] = {
-        userId: firstScore.userId,
-        shooterName: firstScore.shooterName,
-        clubName: cName,
-        totalScore: 0,
-        totalTime: 0,
-        hitFactor: 0,
-        scoreX: 0,
-        scoreP10: 0,
-        scoreP9: 0,
-        stageScores: {},
-      };
-
-      for (const score of bestStageList) {
-        userMap[uId].stageScores[score.stageNum] = score.score;
-        userMap[uId].totalScore += (score.score || 0);
-        userMap[uId].totalTime += (score.timeSeconds || 0);
-        if (score.hitFactor) {
-          userMap[uId].hitFactor = Math.max(userMap[uId].hitFactor, score.hitFactor);
-        }
-
-        const reg = registrations.find(r => r.id === score.registrationId);
-        if (reg) {
-          userMap[uId].scoreX += (reg.scoreX || 0);
-          userMap[uId].scoreP10 += (reg.scoreP10 || 0);
-          userMap[uId].scoreP9 += (reg.scoreP9 || 0);
-        }
-      }
-    }
-
-    const consolidatedList = Object.values(userMap).sort((a, b) => {
-      if (currentMod?.evaluationType === 'tempo') {
-        return a.totalTime - b.totalTime;
-      } else if (currentMod?.evaluationType === 'pontuacao_tempo') {
-        return b.hitFactor - a.hitFactor;
-      } else {
-        if (b.totalScore !== a.totalScore) {
-          return b.totalScore - a.totalScore;
-        }
-        if (b.scoreX !== a.scoreX) return b.scoreX - a.scoreX;
-        if (b.scoreP10 !== a.scoreP10) return b.scoreP10 - a.scoreP10;
-        if (b.scoreP9 !== a.scoreP9) return b.scoreP9 - a.scoreP9;
-        return 0;
-      }
-    });
+    const consolidatedList = buildConsolidatedList(currentMod);
 
     // Premiação por colocação no acumulado "Todas as Etapas" — mesma fórmula
     // usada no modal de Premiação em ChampionshipsView.tsx (mantém alinhado
@@ -751,7 +694,7 @@ export function CompetitionResultsViewer({
         'Pos',
         'Atleta',
         'Clube',
-        ...targetStages.map(stg => stg.title || `${stg.stageNum}ª ET`),
+        ...targetStages.map(formatStageHeaderForExport),
         'Resultado Acumulado',
         'Desempates',
         'Premiação'
@@ -762,7 +705,7 @@ export function CompetitionResultsViewer({
           `${index + 1}º`,
           item.shooterName,
           item.clubName,
-          ...targetStages.map(stg => (item.stageScores[stg.stageNum] !== undefined ? item.stageScores[stg.stageNum] : '-')),
+          ...targetStages.map(stg => formatStageCellForExport(item.stageCells[stg.stageNum])),
           currentMod?.evaluationType === 'tempo'
             ? `${item.totalTime}s`
             : currentMod?.evaluationType === 'pontuacao_tempo'
@@ -773,7 +716,6 @@ export function CompetitionResultsViewer({
         ];
       });
 
-      const slug = (str: string) => str.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 35);
       const filename = `resultado_acumulado_${sanitizeSlug(currentChamp?.title || 'campeonato')}_${sanitizeSlug(currentMod?.name || 'modalidade')}.xls`;
 
       exportResultsToExcel({
@@ -791,7 +733,7 @@ export function CompetitionResultsViewer({
         'Pos',
         'Atleta',
         'Clube',
-        ...targetStages.map(stg => stg.title || `${stg.stageNum}ª ET`),
+        ...targetStages.map(formatStageHeaderForExport),
         'Resultado Acumulado',
         'Desempates',
         'Premiação'
@@ -802,7 +744,7 @@ export function CompetitionResultsViewer({
           `${index + 1}º`,
           item.shooterName,
           item.clubName,
-          ...targetStages.map(stg => (item.stageScores[stg.stageNum] !== undefined ? item.stageScores[stg.stageNum] : '-')),
+          ...targetStages.map(stg => formatStageCellForExport(item.stageCells[stg.stageNum])),
           currentMod?.evaluationType === 'tempo'
             ? `${item.totalTime}s`
             : currentMod?.evaluationType === 'pontuacao_tempo'
@@ -813,7 +755,6 @@ export function CompetitionResultsViewer({
         ];
       });
 
-      const slug = (str: string) => str.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 35);
       const pdfFilename = `resultado_acumulado_${sanitizeSlug(currentChamp?.title || 'campeonato')}_${sanitizeSlug(currentMod?.name || 'modalidade')}.pdf`;
 
       exportResultsToPdf({
@@ -826,6 +767,13 @@ export function CompetitionResultsViewer({
         isLandscape: true
       }, pdfFilename);
     };
+
+    const multipliedStages = targetStages.filter(
+      stg => (scoringMeta.multipliersByStageNum[stg.stageNum] ?? 1) !== 1
+    );
+    const penultimateLabel = scoringMeta.penultimateStage
+      ? (scoringMeta.penultimateStage.title || `${scoringMeta.penultimateStage.stageNum}ª Etapa`)
+      : `${Math.max(1, scoringMeta.totalExpectedStages - 1)}ª Etapa`;
 
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs text-slate-800">
@@ -889,6 +837,46 @@ export function CompetitionResultsViewer({
           </div>
         </div>
 
+        {/* Resumo das Regras de Descarte e Multiplicação */}
+        {(scoringMeta.dropBestCount > 0 || scoringMeta.dropWorstCount > 0 || multipliedStages.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-[11px]">
+            {scoringMeta.dropActive ? (
+              <>
+                <span className="font-bold text-slate-700">Regras de Apuração Ativas:</span>
+                {scoringMeta.dropWorstCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 font-bold">
+                    <span className="line-through">DESC −</span> {scoringMeta.dropWorstCount} {scoringMeta.dropWorstCount === 1 ? 'pior descartado' : 'piores descartados'}
+                  </span>
+                )}
+                {scoringMeta.dropBestCount > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                    <span className="line-through">DESC +</span> {scoringMeta.dropBestCount} {scoringMeta.dropBestCount === 1 ? 'melhor descartado' : 'melhores descartados'}
+                  </span>
+                )}
+                <span className="text-slate-500">
+                  (da 1ª até {penultimateLabel}; ausências = 0 pts; notas excluídas não contam nos desempates X/10/9)
+                </span>
+              </>
+            ) : (scoringMeta.dropBestCount > 0 || scoringMeta.dropWorstCount > 0) ? (
+              <span className="text-slate-600">
+                <strong>Descarte configurado</strong> ({scoringMeta.dropWorstCount} pior / {scoringMeta.dropBestCount} melhor) — entrará em vigor após a homologação da <strong>{penultimateLabel}</strong>.
+              </span>
+            ) : null}
+
+            {multipliedStages.map(stg => {
+              const mult = scoringMeta.multipliersByStageNum[stg.stageNum] ?? 1;
+              return (
+                <span
+                  key={stg.id}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-700 font-bold"
+                >
+                  {stg.title || `${stg.stageNum}ª Etapa`}: peso ×{mult}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
         {/* Results Table for All Stages */}
         {consolidatedList.length === 0 ? (
           <div className="text-center py-12 text-slate-400 text-xs">
@@ -902,9 +890,19 @@ export function CompetitionResultsViewer({
                   <th className="py-3 px-2 text-center w-12 bg-slate-50">Pos</th>
                   <th className="py-3 px-2 bg-slate-50">Atleta</th>
                   <th className="py-3 px-2 text-center bg-slate-50">Clube</th>
-                  {targetStages.map(stg => (
-                    <th key={stg.id} className="py-3 px-2 text-center font-mono bg-slate-50">{stg.title || `${stg.stageNum}ª ET`}</th>
-                  ))}
+                  {targetStages.map(stg => {
+                    const mult = scoringMeta.multipliersByStageNum[stg.stageNum] ?? 1;
+                    return (
+                      <th key={stg.id} className="py-3 px-2 text-center font-mono bg-slate-50">
+                        <div>{stg.title || `${stg.stageNum}ª ET`}</div>
+                        {mult !== 1 && (
+                          <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 font-bold text-[9px]">
+                            ×{mult}
+                          </span>
+                        )}
+                      </th>
+                    );
+                  })}
                   <th className="py-3 px-2 text-right font-bold text-slate-800 bg-slate-50">Resultado Acumulado</th>
                   <th className="py-3 px-2 text-center w-24 bg-slate-50">Desempates</th>
                 </tr>
@@ -935,11 +933,60 @@ export function CompetitionResultsViewer({
                       <td className="py-3 px-2 text-center text-slate-500 font-mono text-[10px]">
                         {item.clubName}
                       </td>
-                      {targetStages.map(stg => (
-                        <td key={stg.id} className="py-3 px-2 text-center font-mono font-semibold text-slate-600">
-                          {item.stageScores[stg.stageNum] !== undefined ? item.stageScores[stg.stageNum] : '-'}
-                        </td>
-                      ))}
+                      {targetStages.map(stg => {
+                        const cell = item.stageCells[stg.stageNum];
+                        if (cell?.dropped === 'best') {
+                          return (
+                            <td
+                              key={stg.id}
+                              className="py-2.5 px-2 text-center font-mono bg-amber-50/80"
+                              title="Melhor resultado descartado conforme regulamento (não computado na soma nem nos desempates)"
+                            >
+                              <span className="line-through font-semibold text-amber-700/80">
+                                {cell.hasScore ? cell.rawScore : 0}
+                              </span>
+                              <div className="text-[8.5px] font-bold text-amber-600 leading-tight mt-0.5">DESC +</div>
+                            </td>
+                          );
+                        }
+                        if (cell?.dropped === 'worst') {
+                          return (
+                            <td
+                              key={stg.id}
+                              className="py-2.5 px-2 text-center font-mono bg-rose-50/80"
+                              title={cell.hasScore ? 'Pior resultado descartado conforme regulamento (não computado na soma nem nos desempates)' : 'Ausência (0 pts) descartada como pior resultado'}
+                            >
+                              <span className="line-through font-semibold text-rose-600/80">
+                                {cell.hasScore ? cell.rawScore : 0}
+                              </span>
+                              <div className="text-[8.5px] font-bold text-rose-500 leading-tight mt-0.5">DESC −</div>
+                            </td>
+                          );
+                        }
+                        if (cell?.hasScore && cell.multiplier !== 1) {
+                          return (
+                            <td
+                              key={stg.id}
+                              className="py-2.5 px-2 text-center font-mono bg-indigo-50/70"
+                              title={`Nota ${cell.rawScore} × fator ${cell.multiplier} = ${cell.effectiveScore}`}
+                            >
+                              <span className="font-bold text-indigo-700">{cell.effectiveScore}</span>
+                              <div className="text-[8.5px] font-semibold text-indigo-500 leading-tight mt-0.5">
+                                {cell.rawScore}×{cell.multiplier}
+                              </div>
+                            </td>
+                          );
+                        }
+                        return (
+                          <td
+                            key={stg.id}
+                            className="py-3 px-2 text-center font-mono font-semibold text-slate-600"
+                            title={!cell?.hasScore && scoringMeta.dropActive && scoringMeta.droppableStageNums.includes(stg.stageNum) ? 'Ausente (0 pts)' : undefined}
+                          >
+                            {cell?.hasScore ? cell.rawScore : '-'}
+                          </td>
+                        );
+                      })}
                       <td className="py-3 px-2 text-right font-bold font-mono text-blue-700">
                         {currentMod?.evaluationType === 'tempo'
                           ? `${item.totalTime}s`

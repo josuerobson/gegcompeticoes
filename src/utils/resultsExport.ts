@@ -11,6 +11,24 @@ export interface ResultsExportData {
   isLandscape?: boolean;
 }
 
+function formatExportCell(val: string, defaultBg: string, isPos: boolean, isAtleta: boolean, fontSize: string, padding: string): string {
+  const align = isPos ? 'center' : isAtleta ? 'left' : 'center';
+  const weight = isPos || isAtleta ? 'font-weight:bold;' : '';
+
+  if (val.includes('(desc +)')) {
+    const numPart = val.replace('(desc +)', '').trim();
+    return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:center;background-color:#fffbeb;color:#b45309;font-size:${fontSize};"><span style="text-decoration:line-through;">${numPart}</span> <span style="font-size:8px;font-weight:bold;">(desc +)</span></td>`;
+  }
+  if (val.includes('(desc -)')) {
+    const numPart = val.replace('(desc -)', '').trim();
+    return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:center;background-color:#fff1f2;color:#be123c;font-size:${fontSize};"><span style="text-decoration:line-through;">${numPart}</span> <span style="font-size:8px;font-weight:bold;">(desc -)</span></td>`;
+  }
+  if (val.includes('×')) {
+    return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:center;background-color:#eef2ff;color:#3730a3;font-weight:bold;font-size:${fontSize};">${val}</td>`;
+  }
+  return `<td style="padding:${padding};border:1px solid #cbd5e1;text-align:${align};background-color:${defaultBg};${weight}font-size:${fontSize};">${val}</td>`;
+}
+
 export function exportResultsToExcel(data: ResultsExportData, filename: string) {
   const { title, championshipTitle, stageTitle, modalityName, categoryFilter, headers, rows } = data;
   const now = new Date().toLocaleString('pt-BR');
@@ -27,9 +45,7 @@ export function exportResultsToExcel(data: ResultsExportData, filename: string) 
           const val = String(cell ?? '');
           const isPos = colIdx === 0;
           const isAtleta = colIdx === 1 || (headers[1] === 'Medalha' && colIdx === 2);
-          const align = isPos ? 'center' : isAtleta ? 'left' : 'center';
-          const weight = isPos || isAtleta ? 'font-weight:bold;' : '';
-          return `<td style="padding:6px 10px;border:1px solid #cbd5e1;text-align:${align};background-color:${bg};${weight}font-size:10.5px;">${val}</td>`;
+          return formatExportCell(val, bg, isPos, isAtleta, '10.5px', '6px 10px');
         })
         .join('');
       return `<tr>${cells}</tr>`;
@@ -104,9 +120,7 @@ export async function exportResultsToPdf(data: ResultsExportData, filename?: str
           const val = String(cell ?? '');
           const isPos = colIdx === 0;
           const isAtleta = colIdx === 1 || (headers[1] === 'Medalha' && colIdx === 2);
-          const align = isPos ? 'center' : isAtleta ? 'left' : 'center';
-          const weight = isPos || isAtleta ? 'font-weight:bold;' : '';
-          return `<td style="padding:6px 6px;border:1px solid #cbd5e1;text-align:${align};background-color:${bg};${weight}font-size:10px;">${val}</td>`;
+          return formatExportCell(val, bg, isPos, isAtleta, '10px', '6px 6px');
         })
         .join('');
       return `<tr>${cells}</tr>`;
@@ -184,9 +198,7 @@ export async function exportAllModalitiesResultsToPdf(data: AllModalitiesExportD
               const val = String(cell ?? '');
               const isPos = colIdx === 0;
               const isAtleta = colIdx === 1 || (sec.headers[1] === 'Medalha' && colIdx === 2);
-              const align = isPos ? 'center' : isAtleta ? 'left' : 'center';
-              const weight = isPos || isAtleta ? 'font-weight:bold;' : '';
-              return `<td style="padding:5px 5px;border:1px solid #cbd5e1;text-align:${align};background-color:${bg};${weight}font-size:9.5px;">${val}</td>`;
+              return formatExportCell(val, bg, isPos, isAtleta, '9.5px', '5px 5px');
             })
             .join('');
           return `<tr>${cells}</tr>`;

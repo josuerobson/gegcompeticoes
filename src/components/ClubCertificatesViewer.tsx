@@ -6,6 +6,11 @@ import { TextElement } from './ClubTemplatesManager';
 import { QRCodeView } from './QRCodeView';
 import { normalizeSearchText } from '../utils/textSearch';
 import { formatDisplayDate } from '../utils/dateUtils';
+import {
+  AthleteStageScoreEntry,
+  computeAthleteAccumulatedScore,
+  getChampionshipScoringMeta,
+} from '../utils/championshipScoring';
 
 interface ClubCertificatesViewerProps {
   currentUser: User | null;
@@ -271,6 +276,13 @@ export function ClubCertificatesViewer({
       scoreP9: number;
     }> = {};
 
+    const champScoringMeta = !targetStageNum
+      ? getChampionshipScoringMeta(
+          champObj,
+          stages.filter(s => s.championshipId === championshipId)
+        )
+      : null;
+
     for (const [key, stagesObj] of Object.entries(athleteStageScoresMap)) {
       const stageList = Object.values(stagesObj);
       if (stageList.length === 0) continue;
@@ -279,27 +291,55 @@ export function ClubCertificatesViewer({
       const reg = registrations.find(r => r.id === firstS.registrationId || (r.userId === firstS.userId && r.championshipId === championshipId && r.modalityId === modalityId));
       const u = users.find(usr => usr.id === (reg?.userId || firstS.userId) || (usr.fullName && firstS.shooterName && usr.fullName.toLowerCase() === firstS.shooterName.toLowerCase()));
 
-      athleteMap[key] = {
-        userId: u?.id || firstS.userId || reg?.userId || '',
-        registrationId: reg?.id || firstS.registrationId || '',
-        shooterName: u?.fullName || firstS.shooterName || '',
-        totalScore: 0,
-        hitFactor: 0,
-        stageCount: 0,
-        scoreX: 0,
-        scoreP10: 0,
-        scoreP9: 0
-      };
+      if (champScoringMeta) {
+        const entryMap: Record<number, AthleteStageScoreEntry> = {};
+        for (const s of stageList) {
+          const regScore = registrations.find(r => r.id === s.registrationId);
+          entryMap[s.stageNum] = {
+            stageNum: s.stageNum,
+            score: s.score || 0,
+            timeSeconds: s.timeSeconds || 0,
+            hitFactor: s.hitFactor || 0,
+            scoreX: regScore?.scoreX || 0,
+            scoreP10: regScore?.scoreP10 || 0,
+            scoreP9: regScore?.scoreP9 || 0,
+          };
+        }
+        const computed = computeAthleteAccumulatedScore(champScoringMeta, entryMap, modObj?.evaluationType);
+        athleteMap[key] = {
+          userId: u?.id || firstS.userId || reg?.userId || '',
+          registrationId: reg?.id || firstS.registrationId || '',
+          shooterName: u?.fullName || firstS.shooterName || '',
+          totalScore: modObj?.evaluationType === 'tempo' ? computed.totalTime : computed.totalScore,
+          hitFactor: computed.hitFactor,
+          stageCount: stageList.length,
+          scoreX: computed.scoreX,
+          scoreP10: computed.scoreP10,
+          scoreP9: computed.scoreP9
+        };
+      } else {
+        athleteMap[key] = {
+          userId: u?.id || firstS.userId || reg?.userId || '',
+          registrationId: reg?.id || firstS.registrationId || '',
+          shooterName: u?.fullName || firstS.shooterName || '',
+          totalScore: 0,
+          hitFactor: 0,
+          stageCount: 0,
+          scoreX: 0,
+          scoreP10: 0,
+          scoreP9: 0
+        };
 
-      for (const s of stageList) {
-        athleteMap[key].totalScore += (s.score || 0);
-        athleteMap[key].hitFactor = Math.max(athleteMap[key].hitFactor, s.hitFactor || 0);
-        athleteMap[key].stageCount += 1;
-        const regScore = registrations.find(r => r.id === s.registrationId);
-        if (regScore) {
-          athleteMap[key].scoreX += (regScore.scoreX || 0);
-          athleteMap[key].scoreP10 += (regScore.scoreP10 || 0);
-          athleteMap[key].scoreP9 += (regScore.scoreP9 || 0);
+        for (const s of stageList) {
+          athleteMap[key].totalScore += (s.score || 0);
+          athleteMap[key].hitFactor = Math.max(athleteMap[key].hitFactor, s.hitFactor || 0);
+          athleteMap[key].stageCount += 1;
+          const regScore = registrations.find(r => r.id === s.registrationId);
+          if (regScore) {
+            athleteMap[key].scoreX += (regScore.scoreX || 0);
+            athleteMap[key].scoreP10 += (regScore.scoreP10 || 0);
+            athleteMap[key].scoreP9 += (regScore.scoreP9 || 0);
+          }
         }
       }
     }

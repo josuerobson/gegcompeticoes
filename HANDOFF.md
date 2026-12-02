@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `chore(checkins): remover funcionalidade de check-in manual/retroativo` |
-| Data/hora | 2026-12-02T09:08:00-03:00 |
+| Mensagem | `feat(results): ativar descarte de melhores/piores resultados e fator multiplicador na ultima etapa` |
+| Data/hora | 2026-12-02T09:53:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,17 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Ativação da Regra de Descarte de Melhores/Piores Resultados e Fator de Multiplicação (`src/utils/championshipScoring.ts`, `CompetitionResultsViewer.tsx`, `resultsExport.ts`, `ClubCertificatesViewer.tsx`, `server.ts`)**:
+  - **Regra definida pelo usuário**:
+    1. O número total de etapas é definido na criação/edição do campeonato (`qtdEtapasConsideradas` / `stagesCount`).
+    2. O descarte (`qtdPioresDescartar` e `qtdMelhoresDescartar`) entra em vigor **a partir da homologação da penúltima etapa** (`homologarResultado === 'sim'`) e atua exclusivamente **da penúltima etapa para trás** (`1 .. N-1`).
+    3. Ausências (etapas sem nota no bloco `1 .. N-1`) valem `0` e entram como piores resultados; o descarte de melhor elimina a maior nota que o atleta obteve nesse bloco (se participou de apenas 1 etapa em `1 .. N-1` e há descarte de 1 melhor, essa nota é descartada e ele fica apenas com a última etapa multiplicada).
+    4. Os desempates (`X`, `10`, `9`) das etapas descartadas **não entram** na somatória de desempates acumulados.
+    5. A última etapa fica fora do descarte e aplica `fatorMultiplicacaoResultados` (ex: `×3`).
+    6. Na tabela acumulada e nas exportações Excel/PDF, as notas excluídas recebem destaque visual tachado (`DESC +` em âmbar / `DESC −` em rosa) e a etapa com multiplicador exibe a nota multiplicada com legenda (`nota×fator`).
+  - **Solução Implementada**: Motor puro compartilhado em `src/utils/championshipScoring.ts`, consumido de forma idêntica por `CompetitionResultsViewer.tsx` (tela, Excel, PDF individual e PDF todas as modalidades), `ClubCertificatesViewer.tsx` (certificado geral do campeonato), `GET /api/rankings` e `GET /api/feed/ranking-highlights` em `server.ts`.
+  - **O que NÃO fazer no futuro**: Nunca recalcular soma acumulada de campeonatos manualmente com `reduce((a, b) => a + b)` fora de `src/utils/championshipScoring.ts`, para evitar divergências entre Painel Diretor, Perfil do Atleta, Rankings, Feed e Certificados.
 
 - **Remoção do Check-in Manual / Retroativo (`CheckinsManager.tsx`, `server.ts`)**:
   - **Solicitação do Usuário**: Remover a opção `+ Check-in Manual / Retroativo` do cabeçalho de `Gerenciamento de Check-ins e Presenças`, pois essa funcionalidade não será utilizada.

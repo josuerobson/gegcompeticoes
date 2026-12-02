@@ -38,6 +38,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-12-02)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Regra Oficial de Descarte de Melhores/Piores Resultados e Fator de Multiplicação na Última Etapa (`src/utils/championshipScoring.ts`, `CompetitionResultsViewer.tsx`, `resultsExport.ts`, `ClubCertificatesViewer.tsx`, `server.ts`)**:
+  - Criado motor centralizado `src/utils/championshipScoring.ts` (`getChampionshipScoringMeta`, `computeAthleteAccumulatedScore`, `formatStageCellForExport`) compartilhado entre frontend e backend.
+  - **Descarte (da penúltima etapa para trás)**: entra em vigor automaticamente a partir da homologação da penúltima etapa (`homologarResultado === 'sim'`), eliminando `qtdPioresDescartar` piores e `qtdMelhoresDescartar` melhores resultados das etapas `1 .. N-1`. Etapas sem participação contam como `0` e entram como piores; se o atleta participou de apenas 1 etapa nesse bloco e há descarte de melhor, essa nota é eliminada, restando apenas a última etapa multiplicada.
+  - **Desempates (`X`, `10`, `9`)**: critérios de desempate das etapas descartadas são excluídos da somatória acumulada.
+  - **Fator de Multiplicação**: aplica `fatorMultiplicacaoResultados` na última etapa (fora do bloco de descarte) e em qualquer etapa com fator != 1.
+  - **Destaque visual e cobertura universal**: notas descartadas exibidas tachadas com badges `DESC +` (âmbar) e `DESC −` (rosa) e coluna/célula multiplicada destacada em índigo (`×N`) em `CompetitionResultsViewer.tsx`, exportações Excel e PDF (`resultsExport.ts`), além de cálculo idêntico em `GET /api/rankings`, `GET /api/feed/ranking-highlights` (`server.ts`) e `ClubCertificatesViewer.tsx`.
 - **Remoção do Check-in Manual / Retroativo (`CheckinsManager.tsx`, `server.ts`)**:
   - Removidos o botão `+ Check-in Manual / Retroativo`, o modal completo de lançamento manual retroativo (estados, handlers e filtros de atleta associados) em `CheckinsManager.tsx` e o endpoint `POST /api/checkins/manual` em `server.ts`, pois a opção não será utilizada na operação dos clubes. O fluxo de **Check-out Manual** (`Dar Checkout` via `CheckoutActivityModal` em modo gestor) permanece intacto.
 - **Correção Universal de Exibição de Datas Puras `YYYY-MM-DD` sem Deslocamento de -1 Dia (`src/utils/dateUtils.ts`, `AdminPanel.tsx`, `ChampionshipsView.tsx`, `CompetitionResultsViewer.tsx`, `ClubCertificatesViewer.tsx`, `MemberProfile.tsx`, `server.ts`)**:
