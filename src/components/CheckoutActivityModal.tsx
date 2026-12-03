@@ -994,6 +994,38 @@ export default function CheckoutActivityModal({
                 </div>
               </div>
 
+              {Number(trainingForm.clubAmmoShots) > 0 && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-1.5">
+                  <p className="text-[10.5px] text-amber-800 font-medium">
+                    ⚠️ Os tiros com munição do clube serão abatidos automaticamente do saldo do atleta (caso não haja munição atribuída, o saldo ficará contabilizado no negativo).
+                  </p>
+                  <div className="flex gap-4 items-center pt-1 border-t border-amber-200/70">
+                    <label className="flex items-center gap-1.5 text-[11px] text-amber-900 font-semibold cursor-pointer">
+                      <input
+                        type="radio"
+                        name="checkoutClubAmmoType"
+                        value="nova"
+                        checked={trainingForm.clubAmmoType === 'nova'}
+                        onChange={() => setTrainingForm({ ...trainingForm, clubAmmoType: 'nova' })}
+                        className="text-blue-600 focus:ring-blue-500"
+                      />
+                      Munição Nova (NF)
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] text-amber-900 font-semibold cursor-pointer">
+                      <input
+                        type="radio"
+                        name="checkoutClubAmmoType"
+                        value="recarga"
+                        checked={trainingForm.clubAmmoType === 'recarga'}
+                        onChange={() => setTrainingForm({ ...trainingForm, clubAmmoType: 'recarga' })}
+                        className="text-blue-600 focus:ring-blue-500"
+                      />
+                      Munição Recarga
+                    </label>
+                  </div>
+                </div>
+              )}
+
               {/* Modalidade e Pontuação */}
               <div className="grid grid-cols-2 gap-3">
                 <div>

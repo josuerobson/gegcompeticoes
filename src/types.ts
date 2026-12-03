@@ -676,6 +676,13 @@ export interface AmmoAthleteBalance {
   updatedAt?: string;
 }
 
+export interface AmmoAthleteNegativeBalance extends AmmoAthleteBalance {
+  athleteName: string;
+  athleteCpf?: string;
+  athleteCr?: string;
+  clubName?: string;
+}
+
 
 export interface ClubCheckin {
   id: string;

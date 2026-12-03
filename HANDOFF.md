@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `style(results): ajustar nomenclatura para menores/maior descartado e cor laranja nos descartes` |
-| Data/hora | 2026-12-02T11:06:00-03:00 |
+| Mensagem | `feat(ammo): contabilizar saldo negativo de munições do atleta quando consumir sem atribuição` |
+| Data/hora | 2026-12-02T21:15:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,21 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Controle de Munições do Atleta com Saldo Negativo (`server.ts`, `src/types.ts`, `AdminPanel.tsx`, `MemberProfile.tsx`, `CheckoutActivityModal.tsx`)**:
+  - **Solicitação do Usuário**: Analisar a fundo o controle de munições do atleta e alterar para que, caso o atleta não tenha munição atribuída a ele (ou tenha saldo insuficiente) e mesmo assim consuma munição do clube, o saldo seja contabilizado no negativo.
+  - **Diagnóstico Encontrado na Análise**:
+    1. `POST /api/trainings` e `POST /api/championships/:id/scores` executavam `UPDATE ammo_athlete_balances SET balance = GREATEST(0, balance - $1)`: se o atleta não possuía registro prévio para `(user_id, caliber)`, o `UPDATE` afetava 0 linhas e ignorava o consumo; se possuía saldo menor que o consumo, travava em `0`.
+    2. `PUT /api/ammo/allocations/:id` e `DELETE /api/ammo/allocations/:id` também usavam `GREATEST(0, balance - $1)`, impedindo que o estorno de uma atribuição já consumida refletisse o saldo negativo real.
+    3. `DELETE /api/trainings/:id` e reprovações de treinamentos (`PATCH /api/trainings/:id/validate` e `validate-batch` com `status === 'reprovado'`) deletavam o treino sem estornar `club_ammo_shots` no saldo do atleta.
+    4. Em `POST /api/championships/:id/scores`, trocar a arma para outro calibre ao editar um resultado aplicava a diferença apenas no novo calibre.
+    5. `GET /api/ammo/athlete-balances/:userId` e `GET /api/members/search` filtravam `AND balance > 0`, ocultando qualquer saldo negativo de todas as telas.
+    6. `MemberProfile.tsx` não recarregava `fetchAthleteAmmoBalances()` ao finalizar `CheckoutActivityModal`.
+  - **Solução Implementada**:
+    1. **Backend (`server.ts`, `src/types.ts`)**: Criados helpers `adjustAthleteAmmoBalance` (com `INSERT ... ON CONFLICT (user_id, caliber) DO UPDATE` para débitos e atribuições, e `createIfMissing: false` para estornos a fim de não fabricar crédito positivo ao deletar registros legados nunca descontados) e `resolveCaliberForAmmo`. Aplicado atomicamente em `POST /api/trainings`, `DELETE /api/trainings/:id`, `PATCH /api/trainings/:id/validate` (reprovado), `PATCH /api/trainings/validate-batch` (reprovado), `POST /api/championships/:id/scores` (incluindo troca de calibre e `nao_participou`), `DELETE /api/registrations/:id`, `POST`/`PUT`/`DELETE /api/ammo/allocations`. Consultas alteradas para `balance <> 0` e `GET /api/ammo/overview` agora retorna `negativeBalances`.
+    2. **Painel Diretor (`AdminPanel.tsx`)**: Em `MunicoesManagerPanel` (aba `Atribuir Munições ao atleta`), adicionado badge de contagem de atletas negativos na aba, painel **"Atletas com Saldo Negativo (Consumo sem Atribuição)"** com botão **"Regularizar / Atribuir"** em 1 clique (pré-preenchendo calibres e quantidades exatas para zerar o débito), destaque vermelho nos saldos negativos na busca e seleção, carregamento real do saldo ao editar atribuição, e fallback de calibre no `<select>`. Em `TreinamentosCompeticoesAdminPanel` e `CadastrarResultadosPanel`, exibidos saldos negativos em vermelho, projeção de saldo negativo ao informar tiros do clube e recarga do saldo após exclusão de treino.
+    3. **Atleta e Checkout (`MemberProfile.tsx`, `CheckoutActivityModal.tsx`)**: Destaque visual em vermelho no resumo "Saldo de Munições" e nos cards da aba Treinamentos quando houver saldo negativo, projeção no formulário de treino, recarga de `fetchAthleteAmmoBalances()` no `onCheckoutComplete`, e aviso + seleção de tipo de munição (`Nova`/`Recarga`) no `CheckoutActivityModal`.
+  - **O que NÃO fazer no futuro**: Nunca usar `GREATEST(0, balance - ...)` ou `UPDATE` sem `UPSERT` em débitos de `ammo_athlete_balances`, nunca filtrar leituras de saldo com `balance > 0` (usar sempre `balance <> 0`), e nunca deduzir o estoque principal do clube no consumo do atleta (para evitar dupla dedução quando a atribuição regularizadora for lançada).
 
 - **Nomenclatura e Cor Laranja dos Descartes no Resultado Acumulado (`CompetitionResultsViewer.tsx`, `resultsExport.ts`)**:
   - **Solicitação do Usuário**: Alterar a nomenclatura de `piores/melhor descartado` para `menores descartados` / `maior descartado`, e substituir a cor vermelha/rosa (`rose`) por um tom alaranjado (`orange`).
