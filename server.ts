@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import compression from 'compression';
 import { createServer as createViteServer } from 'vite';
 import { defaultChampionships, shootingImages } from './src/data/mockData.js';
-import { User, Post, Championship, Registration, StageScore, Comment, Club, Modality, Stage, Weapon, WeaponLookupOption, TrainingSession, SharedPostInfo, MultiChampionship, MultiChampionshipItem, AmmoCaliberStock, AmmoInvoice, AmmoProduction, AmmoRecycled, AmmoAthleteAllocation, AmmoAthleteBalance, AmmoAthleteNegativeBalance, AnnuityPlan, AnnuityCharge, RankingHighlight, IdscChampionship, IdscStage, IdscCourse, IdscRegistration, IdscResult, IdscTargetResult, LegacyMultiDiscount, ClubCheckin } from './src/types.js';
+import { User, Post, Championship, Registration, StageScore, Comment, Club, Modality, Stage, Weapon, WeaponLookupOption, TrainingSession, SharedPostInfo, MultiChampionship, MultiChampionshipItem, AmmoCaliberStock, AmmoClubSummary, AmmoInvoice, AmmoProduction, AmmoRecycled, AmmoAthleteAllocation, AmmoAthleteBalance, AmmoAthleteNegativeBalance, AnnuityPlan, AnnuityCharge, RankingHighlight, IdscChampionship, IdscStage, IdscCourse, IdscRegistration, IdscResult, IdscTargetResult, LegacyMultiDiscount, ClubCheckin } from './src/types.js';
 import { pool, initDB } from './src/db.js';
 import { hashPassword, verifyPassword, signToken, verifyToken, setAuthSecret } from './src/auth.js';
 import { uploadDocument, getDocumentStream, storageEnabled } from './src/storage.js';
@@ -629,6 +629,9 @@ function mapRegistration(r: any): Registration {
     clubOwedAmount: r.club_owed_amount != null ? Number(r.club_owed_amount) : undefined,
     clubInvoiceId: r.club_invoice_id || undefined,
     checkinId: r.checkin_id || undefined,
+    manualPaymentMethod: r.manual_payment_method || undefined,
+    manualPaymentNote: r.manual_payment_note || undefined,
+    manualPaidByUserId: r.manual_paid_by_user_id || undefined,
   };
 }
 
@@ -884,58 +887,82 @@ function mapTraining(t: any): TrainingSession {
   };
 }
 
-// Helper centralizado de controle de saldo de munições do atleta por calibre.
-// Permite saldo negativo quando o atleta consome munição do clube sem atribuição prévia
-// ou acima do saldo disponível (createIfMissing = true em débitos e atribuições;
-// createIfMissing = false em estornos de exclusão/cancelamento para não fabricar crédito legado).
-async function adjustAthleteAmmoBalance(
+// Helpers centralizados de controle de saldo unificado de munições do atleta por clube
+// (independente de calibre, isolado por clube, nunca fica abaixo de 0).
+async function resolveAmmoClubScope(
+  req: express.Request,
+  currentUser: User
+): Promise<{ clubId: string | null; forbidden?: boolean }> {
+  const requested = String(req.query.clubId || (req.body && req.body.clubId) || '').trim();
+  if (currentUser.role === 'master_admin') {
+    if (requested) return { clubId: requested };
+    if (currentUser.clubId) return { clubId: currentUser.clubId };
+    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
+    return { clubId: cRes.rows[0]?.id || null };
+  }
+  if (!currentUser.clubId) return { clubId: null, forbidden: true };
+  if (requested && requested !== currentUser.clubId) return { clubId: null, forbidden: true };
+  return { clubId: currentUser.clubId };
+}
+
+async function creditAthleteClubAmmo(
   db: { query: (sql: string, params?: any[]) => Promise<any> },
-  params: {
-    userId: string;
-    clubId?: string | null;
-    caliber?: string | null;
-    delta: number;
-    createIfMissing?: boolean;
-  }
+  params: { userId: string; clubId?: string | null; amount: number }
 ) {
-  const cleanCaliber = String(params.caliber || '').trim();
-  const delta = Math.trunc(Number(params.delta) || 0);
-  if (!params.userId || !cleanCaliber || delta === 0) return;
-
-  if (params.createIfMissing === false) {
-    await db.query(
-      `UPDATE ammo_athlete_balances
-       SET balance = balance + $1, updated_at = NOW()
-       WHERE user_id = $2 AND caliber = $3`,
-      [delta, params.userId, cleanCaliber]
-    );
-    return;
-  }
-
-  const balId = `bal_${params.userId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const amount = Math.max(0, Math.trunc(Number(params.amount) || 0));
+  if (!params.userId || !params.clubId || amount <= 0) return;
+  const balId = `acb_${params.userId}_${params.clubId}`;
   await db.query(
-    `INSERT INTO ammo_athlete_balances (id, user_id, club_id, caliber, balance, updated_at)
-     VALUES ($1, $2, $3, $4, $5, NOW())
-     ON CONFLICT (user_id, caliber)
+    `INSERT INTO ammo_athlete_club_balances (id, user_id, club_id, balance, updated_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (user_id, club_id)
      DO UPDATE SET
-       balance = ammo_athlete_balances.balance + EXCLUDED.balance,
-       club_id = COALESCE(ammo_athlete_balances.club_id, EXCLUDED.club_id),
+       balance = GREATEST(0, ammo_athlete_club_balances.balance) + EXCLUDED.balance,
        updated_at = NOW()`,
-    [balId, params.userId, params.clubId || null, cleanCaliber, delta]
+    [balId, params.userId, params.clubId, amount]
   );
 }
 
-async function resolveCaliberForAmmo(
+async function debitAthleteClubAmmo(
   db: { query: (sql: string, params?: any[]) => Promise<any> },
-  explicitCaliber?: string | null,
-  weaponId?: string | null
-): Promise<string | null> {
-  const direct = String(explicitCaliber || '').trim();
-  if (direct) return direct;
-  if (!weaponId) return null;
-  const wRes = await db.query('SELECT caliber FROM weapons WHERE id = $1', [weaponId]);
-  const fromWeapon = String(wRes.rows[0]?.caliber || '').trim();
-  return fromWeapon || null;
+  params: { userId: string; clubId?: string | null; amount: number }
+): Promise<number> {
+  const amount = Math.max(0, Math.trunc(Number(params.amount) || 0));
+  if (!params.userId || !params.clubId || amount <= 0) return 0;
+  const curRes = await db.query(
+    `SELECT balance FROM ammo_athlete_club_balances WHERE user_id = $1 AND club_id = $2 FOR UPDATE`,
+    [params.userId, params.clubId]
+  );
+  if (curRes.rows.length === 0) return 0;
+  const current = Math.max(0, Number(curRes.rows[0].balance) || 0);
+  const actualDeducted = Math.min(current, amount);
+  if (actualDeducted > 0) {
+    await db.query(
+      `UPDATE ammo_athlete_club_balances
+       SET balance = GREATEST(0, balance - $1), updated_at = NOW()
+       WHERE user_id = $2 AND club_id = $3`,
+      [actualDeducted, params.userId, params.clubId]
+    );
+  }
+  return actualDeducted;
+}
+
+async function clampAdjustAthleteClubAmmo(
+  db: { query: (sql: string, params?: any[]) => Promise<any> },
+  params: { userId: string; clubId?: string | null; delta: number }
+) {
+  const delta = Math.trunc(Number(params.delta) || 0);
+  if (!params.userId || !params.clubId || delta === 0) return;
+  if (delta > 0) {
+    await creditAthleteClubAmmo(db, { userId: params.userId, clubId: params.clubId, amount: delta });
+    return;
+  }
+  await db.query(
+    `UPDATE ammo_athlete_club_balances
+     SET balance = GREATEST(0, balance + $1), updated_at = NOW()
+     WHERE user_id = $2 AND club_id = $3`,
+    [delta, params.userId, params.clubId]
+  );
 }
 
 // Middlewares
@@ -4652,19 +4679,14 @@ app.delete('/api/registrations/:id', requireAuth, async (req, res) => {
     try {
       await client.query('BEGIN');
 
-      // Se houver munição do clube abatida, devolver ao saldo do atleta
-      const clubShots = Number(reg.clubAmmoShots) || 0;
-      if (clubShots > 0 && reg.weaponId) {
-        const regCaliber = await resolveCaliberForAmmo(client, null, reg.weaponId);
-        if (regCaliber) {
-          await adjustAthleteAmmoBalance(client, {
-            userId: reg.userId,
-            clubId: reg.clubId || null,
-            caliber: regCaliber,
-            delta: clubShots,
-            createIfMissing: false,
-          });
-        }
+      // Se houver munição do clube abatida do saldo do atleta, devolver exatamente o que foi abatido
+      const prevDeducted = Number(regRes.rows[0]?.ammo_deducted) || 0;
+      if (prevDeducted > 0 && reg.clubId) {
+        await creditAthleteClubAmmo(client, {
+          userId: reg.userId,
+          clubId: reg.clubId,
+          amount: prevDeducted,
+        });
       }
 
       // Excluir pontuações associadas em stage_scores
@@ -6118,27 +6140,23 @@ app.post('/api/championships/:id/scores', requireAdmin, async (req, res) => {
     try {
       await client.query('BEGIN');
 
-      const prevClubShots = Number(reg.clubAmmoShots) || 0;
+      const prevDeducted = Number(regRes.rows[0]?.ammo_deducted) || 0;
+      const ammoClubId = reg.clubId || shooter.clubId || null;
 
       // ---- Ação: Não Participou ----
       if (acao === 'nao_participou') {
-        // Se tinha munição de clube anteriormente abatida, devolve para o saldo do atleta
-        if (prevClubShots > 0 && reg.weaponId) {
-          const prevCaliber = await resolveCaliberForAmmo(client, null, reg.weaponId);
-          if (prevCaliber) {
-            await adjustAthleteAmmoBalance(client, {
-              userId: reg.userId,
-              clubId: reg.clubId || shooter.clubId || null,
-              caliber: prevCaliber,
-              delta: prevClubShots,
-              createIfMissing: false,
-            });
-          }
+        // Se tinha munição de clube anteriormente abatida do saldo, devolve exatamente o que foi abatido
+        if (prevDeducted > 0 && ammoClubId) {
+          await creditAthleteClubAmmo(client, {
+            userId: reg.userId,
+            clubId: ammoClubId,
+            amount: prevDeducted,
+          });
         }
 
         await client.query(
           `UPDATE registrations SET
-             completion_status='absent', own_ammo_shots=0, club_ammo_shots=0,
+             completion_status='absent', own_ammo_shots=0, club_ammo_shots=0, ammo_deducted=0,
              data_execucao=$1, hora_execucao=$2,
              weapon_source = COALESCE($3, weapon_source),
              weapon_id = COALESCE($4, weapon_id)
@@ -6318,52 +6336,26 @@ app.post('/api/championships/:id/scores', requireAdmin, async (req, res) => {
         ]
       );
 
-      // Abate/ajuste automático do saldo de munições do clube do atleta
-      // Permite saldo negativo quando o atleta consome sem munição atribuída ou acima do saldo disponível.
-      const effectiveWeaponId = weaponId || reg.weaponId;
-      const ammoClubId = reg.clubId || shooter.clubId || null;
-      const prevCaliber = reg.weaponId ? await resolveCaliberForAmmo(client, null, reg.weaponId) : null;
-      const newCaliber = effectiveWeaponId ? await resolveCaliberForAmmo(client, null, effectiveWeaponId) : null;
-
-      if (prevCaliber && newCaliber && prevCaliber === newCaliber) {
-        const diffClubShots = clubAmmo - prevClubShots;
-        if (diffClubShots > 0) {
-          await adjustAthleteAmmoBalance(client, {
-            userId: reg.userId,
-            clubId: ammoClubId,
-            caliber: newCaliber,
-            delta: -diffClubShots,
-            createIfMissing: true,
-          });
-        } else if (diffClubShots < 0) {
-          await adjustAthleteAmmoBalance(client, {
-            userId: reg.userId,
-            clubId: ammoClubId,
-            caliber: newCaliber,
-            delta: Math.abs(diffClubShots),
-            createIfMissing: false,
-          });
-        }
-      } else {
-        if (prevClubShots > 0 && prevCaliber) {
-          await adjustAthleteAmmoBalance(client, {
-            userId: reg.userId,
-            clubId: ammoClubId,
-            caliber: prevCaliber,
-            delta: prevClubShots,
-            createIfMissing: false,
-          });
-        }
-        if (clubAmmo > 0 && newCaliber) {
-          await adjustAthleteAmmoBalance(client, {
-            userId: reg.userId,
-            clubId: ammoClubId,
-            caliber: newCaliber,
-            delta: -clubAmmo,
-            createIfMissing: true,
-          });
-        }
+      // Abate/ajuste automático do saldo unificado (independente de calibre) do atleta no clube.
+      // O saldo nunca fica abaixo de 0; grava exatamente quanto foi abatido em ammo_deducted.
+      if (prevDeducted > 0 && ammoClubId) {
+        await creditAthleteClubAmmo(client, {
+          userId: reg.userId,
+          clubId: ammoClubId,
+          amount: prevDeducted,
+        });
       }
+      const newAmmoDeducted = clubAmmo > 0 && ammoClubId
+        ? await debitAthleteClubAmmo(client, {
+            userId: reg.userId,
+            clubId: ammoClubId,
+            amount: clubAmmo,
+          })
+        : 0;
+      await client.query(
+        `UPDATE registrations SET ammo_deducted = $1 WHERE id = $2`,
+        [newAmmoDeducted, registrationId]
+      );
 
       // Also maintain stage_scores table for rankings compatibility (with penalty deducted)
       const effectiveStageNum = stageNum || 1;
@@ -6991,12 +6983,29 @@ app.get('/api/members/by-cpf/:cpf', requireAuth, async (req, res) => {
 app.get('/api/members/search', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
   const q = (req.query.q as string || '').trim();
+  const requestedClubId = String(req.query.clubId || '').trim();
   if (!q || q.length < 3) return res.json({ members: [] });
   try {
     const term = `%${q.replace(/\D/g, '') || q}%`;
     const nameTerm = `%${q}%`;
+    // Para club_admin, trava estritamente no próprio clube; para master_admin, respeita ?clubId quando informado.
+    const filterClubId = currentUser.role === 'master_admin'
+      ? (requestedClubId || null)
+      : (currentUser.clubId || null);
+
     let rows;
-    if (currentUser.role === 'master_admin') {
+    if (filterClubId) {
+      const r = await pool.query(
+        `SELECT u.id, u.full_name, u.cpf, u.cr_number, u.club_id, c.name as club_name
+         FROM users u
+         LEFT JOIN clubs c ON c.id = u.club_id
+         WHERE u.role = 'member' AND u.club_id = $1
+           AND (regexp_replace(u.cpf, '[^0-9]', '', 'g') ILIKE $2 OR unaccent_lower(u.full_name) LIKE unaccent_lower($3))
+         ORDER BY u.full_name LIMIT 8`,
+        [filterClubId, term, nameTerm]
+      );
+      rows = r.rows;
+    } else if (currentUser.role === 'master_admin') {
       const r = await pool.query(
         `SELECT u.id, u.full_name, u.cpf, u.cr_number, u.club_id, c.name as club_name
          FROM users u
@@ -7008,24 +7017,22 @@ app.get('/api/members/search', requireAdmin, async (req, res) => {
       );
       rows = r.rows;
     } else {
-      const r = await pool.query(
-        `SELECT u.id, u.full_name, u.cpf, u.cr_number, u.club_id, c.name as club_name
-         FROM users u
-         LEFT JOIN clubs c ON c.id = u.club_id
-         WHERE u.role = 'member' AND u.club_id = $1
-           AND (regexp_replace(u.cpf, '[^0-9]', '', 'g') ILIKE $2 OR unaccent_lower(u.full_name) LIKE unaccent_lower($3))
-         ORDER BY u.full_name LIMIT 8`,
-        [currentUser.clubId, term, nameTerm]
-      );
-      rows = r.rows;
+      rows = [];
     }
 
     const membersWithBalances = [];
     for (const u of rows) {
-      const balRes = await pool.query(
-        `SELECT caliber, balance FROM ammo_athlete_balances WHERE user_id = $1 AND balance <> 0 ORDER BY caliber ASC`,
-        [u.id]
-      );
+      const targetClubId = filterClubId || u.club_id || null;
+      const balRes = targetClubId
+        ? await pool.query(
+            `SELECT balance FROM ammo_athlete_club_balances WHERE user_id = $1 AND club_id = $2`,
+            [u.id, targetClubId]
+          )
+        : await pool.query(
+            `SELECT COALESCE(SUM(GREATEST(0, balance)), 0)::int AS balance FROM ammo_athlete_club_balances WHERE user_id = $1`,
+            [u.id]
+          );
+      const ammoBalance = Math.max(0, Number(balRes.rows[0]?.balance) || 0);
       membersWithBalances.push({
         id: u.id,
         fullName: u.full_name,
@@ -7033,7 +7040,8 @@ app.get('/api/members/search', requireAdmin, async (req, res) => {
         crNumber: u.cr_number,
         clubId: u.club_id,
         clubName: u.club_name,
-        ammoBalances: balRes.rows.map((b: any) => ({ caliber: b.caliber, balance: Number(b.balance) || 0 }))
+        ammoBalance,
+        ammoBalances: ammoBalance > 0 ? [{ caliber: 'Livre', balance: ammoBalance }] : []
       });
     }
 
@@ -7514,15 +7522,16 @@ app.get('/api/public/validar/certificado/:certId', async (req, res) => {
 // MÓDULO DE MUNIÇÕES API
 // ==========================================
 
-// GET /api/ammo/overview — Visão geral do estoque, NFs, produções, reciclados e alocações
+// GET /api/ammo/overview — Visão geral do estoque, NFs, produções, reciclados e alocações (isolado por clube)
 app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  let clubId = currentUser.clubId;
-  if (!clubId && currentUser.role === 'master_admin') {
-    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
-    clubId = cRes.rows[0]?.id;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden) {
+    return res.status(403).json({ error: 'Você só pode acessar o controle de munições do seu próprio clube.' });
   }
-  if (!clubId) clubId = 'c1';
+  if (!clubId) {
+    return res.status(400).json({ error: 'Clube não identificado para controle de munições.' });
+  }
 
   try {
     // 1. All registered calibers
@@ -7531,7 +7540,7 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
     );
     const calibersList = calibersRes.rows.map(r => r.label);
 
-    // 2. Initial stock entries
+    // 2. Initial stock entries (isolado por clube)
     const initialStocksRes = await pool.query(
       `SELECT * FROM ammo_caliber_stocks WHERE club_id = $1`,
       [clubId]
@@ -7544,7 +7553,7 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       };
     });
 
-    // 3. Total NF New Ammo per caliber
+    // 3. Total NF New Ammo per caliber (isolado por clube)
     const nfNewAmmoRes = await pool.query(
       `SELECT aii.caliber, COALESCE(SUM(aii.quantity), 0)::int as total
        FROM ammo_invoice_items aii
@@ -7558,7 +7567,7 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       nfNewAmmoMap[r.caliber] = Number(r.total) || 0;
     });
 
-    // 4. Total Productions / Reloading per caliber
+    // 4. Total Productions / Reloading per caliber (isolado por clube)
     const productionRes = await pool.query(
       `SELECT caliber, COALESCE(SUM(quantity), 0)::int as total
        FROM ammo_productions
@@ -7571,21 +7580,58 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       productionMap[r.caliber] = Number(r.total) || 0;
     });
 
-    // 5. Total Allocated to Athletes per caliber
-    const allocatedRes = await pool.query(
-      `SELECT aai.caliber, COALESCE(SUM(aai.quantity), 0)::int as total
-       FROM ammo_athlete_allocation_items aai
-       JOIN ammo_athlete_allocations aa ON aa.id = aai.allocation_id
-       WHERE aa.club_id = $1
-       GROUP BY aai.caliber`,
+    // 5. Consumo real de munição do clube por calibre (treinamentos + competições deste clube)
+    const consumedTrainingsRes = await pool.query(
+      `SELECT LOWER(TRIM(COALESCE(NULLIF(TRIM(t.weapon_caliber), ''), NULLIF(TRIM(w.caliber), '')))) AS cal_key,
+              COALESCE(SUM(t.club_ammo_shots), 0)::int AS total
+       FROM trainings t
+       LEFT JOIN weapons w ON w.id = t.weapon_id
+       WHERE t.club_id = $1 AND t.club_ammo_shots > 0
+       GROUP BY 1`,
       [clubId]
     );
-    const allocatedMap: Record<string, number> = {};
-    allocatedRes.rows.forEach(r => {
-      allocatedMap[r.caliber] = Number(r.total) || 0;
-    });
+    const consumedRegsRes = await pool.query(
+      `SELECT LOWER(TRIM(NULLIF(TRIM(w.caliber), ''))) AS cal_key,
+              COALESCE(SUM(r.club_ammo_shots), 0)::int AS total
+       FROM registrations r
+       LEFT JOIN weapons w ON w.id = r.weapon_id
+       WHERE r.club_id = $1 AND r.club_ammo_shots > 0
+       GROUP BY 1`,
+      [clubId]
+    );
+    const consumedByKey: Record<string, number> = {};
+    let totalConsumedAll = 0;
+    for (const row of [...consumedTrainingsRes.rows, ...consumedRegsRes.rows]) {
+      const qty = Number(row.total) || 0;
+      totalConsumedAll += qty;
+      if (row.cal_key) {
+        consumedByKey[row.cal_key] = (consumedByKey[row.cal_key] || 0) + qty;
+      }
+    }
 
-    // 6. Total Recycled lead/bullets per caliber
+    // 5b. Total alocado aos atletas pelo clube (independente de calibre)
+    const totalAllocRes = await pool.query(
+      `SELECT COALESCE(SUM(
+         CASE WHEN aa.quantity > 0 THEN aa.quantity
+              ELSE COALESCE((SELECT SUM(aai.quantity) FROM ammo_athlete_allocation_items aai WHERE aai.allocation_id = aa.id), 0)
+         END
+       ), 0)::int AS total
+       FROM ammo_athlete_allocations aa
+       WHERE aa.club_id = $1`,
+      [clubId]
+    );
+    const totalAllocatedClub = Number(totalAllocRes.rows[0]?.total) || 0;
+
+    // 5c. Total de saldo atualmente em posse dos atletas neste clube
+    const athletesBalRes = await pool.query(
+      `SELECT COALESCE(SUM(GREATEST(0, balance)), 0)::int AS total
+       FROM ammo_athlete_club_balances
+       WHERE club_id = $1 AND balance > 0`,
+      [clubId]
+    );
+    const totalAthletesBalance = Number(athletesBalRes.rows[0]?.total) || 0;
+
+    // 6. Total Recycled lead/bullets per caliber (isolado por clube)
     const recycledTotalRes = await pool.query(
       `SELECT caliber, COALESCE(SUM(quantity), 0)::int as total
        FROM ammo_recycled
@@ -7598,13 +7644,13 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       recycledMap[r.caliber] = Number(r.total) || 0;
     });
 
-    // Consolidate caliber stocks list
+    // Consolidate caliber stocks list (abate por consumo real do calibre em treinos/competições)
     const caliberStocks: AmmoCaliberStock[] = calibersList.map((cal, idx) => {
       const initInfo = initialStocksMap[cal] || { initialStock: 0, hasInitialStockSet: false };
       const nfNew = nfNewAmmoMap[cal] || 0;
       const prod = productionMap[cal] || 0;
-      const alloc = allocatedMap[cal] || 0;
-      const current = initInfo.initialStock + nfNew + prod - alloc;
+      const consumed = consumedByKey[cal.trim().toLowerCase()] || 0;
+      const current = initInfo.initialStock + nfNew + prod - consumed;
 
       return {
         id: `acs_${idx}_${cal.replace(/[^a-zA-Z0-9]/g, '')}`,
@@ -7615,13 +7661,21 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
         currentStock: current,
         totalNfNewAmmo: nfNew,
         totalProduction: prod,
-        totalAllocated: alloc,
+        totalAllocated: consumed,
+        totalConsumed: consumed,
       };
     });
 
-    // 7. Recent Invoices
+    const clubSummary: AmmoClubSummary = {
+      totalClubStock: caliberStocks.reduce((sum, c) => sum + c.currentStock, 0),
+      totalAllocated: totalAllocatedClub,
+      totalConsumed: totalConsumedAll,
+      totalAthletesBalance,
+    };
+
+    // 7. Recent Invoices (isolado por clube)
     const invoicesRes = await pool.query(
-      `SELECT * FROM ammo_invoices WHERE club_id = $1 ORDER BY date DESC, created_at DESC LIMIT 20`,
+      `SELECT * FROM ammo_invoices WHERE club_id = $1 ORDER BY date DESC, created_at DESC LIMIT 30`,
       [clubId]
     );
     const invoices: AmmoInvoice[] = [];
@@ -7651,7 +7705,7 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       });
     }
 
-    // 8. Recent Productions
+    // 8. Recent Productions (isolado por clube)
     const productionsRes = await pool.query(
       `SELECT * FROM ammo_productions WHERE club_id = $1 ORDER BY date DESC, created_at DESC LIMIT 30`,
       [clubId]
@@ -7665,7 +7719,7 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       createdAt: p.created_at
     }));
 
-    // 9. Recent Recycled
+    // 9. Recent Recycled (isolado por clube)
     const recycledRes = await pool.query(
       `SELECT * FROM ammo_recycled WHERE club_id = $1 ORDER BY date DESC, created_at DESC LIMIT 30`,
       [clubId]
@@ -7679,13 +7733,13 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
       createdAt: r.created_at
     }));
 
-    // 10. Recent Allocations
+    // 10. Recent Allocations (isolado por clube)
     const allocationsRes = await pool.query(
       `SELECT aa.*, u.full_name as athlete_name, u.cpf as athlete_cpf
        FROM ammo_athlete_allocations aa
        JOIN users u ON u.id = aa.user_id
        WHERE aa.club_id = $1
-       ORDER BY aa.date DESC, aa.created_at DESC LIMIT 30`,
+       ORDER BY aa.date DESC, aa.created_at DESC LIMIT 50`,
       [clubId]
     );
     const allocations: AmmoAthleteAllocation[] = [];
@@ -7694,6 +7748,15 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
         `SELECT * FROM ammo_athlete_allocation_items WHERE allocation_id = $1`,
         [allocRow.id]
       );
+      const items = itemsRes.rows.map(i => ({
+        id: i.id,
+        allocationId: i.allocation_id,
+        caliber: i.caliber,
+        quantity: Number(i.quantity) || 0
+      }));
+      const totalQty = Number(allocRow.quantity) > 0
+        ? Number(allocRow.quantity)
+        : items.reduce((s, it) => s + it.quantity, 0);
       allocations.push({
         id: allocRow.id,
         clubId: allocRow.club_id,
@@ -7701,57 +7764,23 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
         athleteName: allocRow.athlete_name,
         athleteCpf: allocRow.athlete_cpf,
         date: allocRow.date,
+        quantity: totalQty,
         notes: allocRow.notes || undefined,
         createdAt: allocRow.created_at,
-        items: itemsRes.rows.map(i => ({
-          id: i.id,
-          allocationId: i.allocation_id,
-          caliber: i.caliber,
-          quantity: Number(i.quantity) || 0
-        }))
+        items,
       });
     }
 
-    // 11. Athletes with negative balances (consumption without prior allocation)
-    const negRes = currentUser.role === 'master_admin'
-      ? await pool.query(
-          `SELECT b.*, u.full_name as athlete_name, u.cpf as athlete_cpf, u.cr_number as athlete_cr, c.name as club_name
-           FROM ammo_athlete_balances b
-           JOIN users u ON u.id = b.user_id
-           LEFT JOIN clubs c ON c.id = COALESCE(b.club_id, u.club_id)
-           WHERE b.balance < 0
-           ORDER BY b.balance ASC, u.full_name ASC, b.caliber ASC`
-        )
-      : await pool.query(
-          `SELECT b.*, u.full_name as athlete_name, u.cpf as athlete_cpf, u.cr_number as athlete_cr, c.name as club_name
-           FROM ammo_athlete_balances b
-           JOIN users u ON u.id = b.user_id
-           LEFT JOIN clubs c ON c.id = COALESCE(b.club_id, u.club_id)
-           WHERE b.balance < 0 AND (b.club_id = $1 OR u.club_id = $1)
-           ORDER BY b.balance ASC, u.full_name ASC, b.caliber ASC`,
-          [clubId]
-        );
-    const negativeBalances: AmmoAthleteNegativeBalance[] = negRes.rows.map(b => ({
-      id: b.id,
-      userId: b.user_id,
-      clubId: b.club_id || undefined,
-      caliber: b.caliber,
-      balance: Number(b.balance) || 0,
-      updatedAt: b.updated_at,
-      athleteName: b.athlete_name || 'Atleta',
-      athleteCpf: b.athlete_cpf || undefined,
-      athleteCr: b.athlete_cr || undefined,
-      clubName: b.club_name || undefined,
-    }));
-
     res.json({
+      clubId,
       caliberStocks,
+      clubSummary,
       invoices,
       productions,
       recycledList,
       recycledMap,
       allocations,
-      negativeBalances
+      negativeBalances: [] as AmmoAthleteNegativeBalance[],
     });
   } catch (err) {
     console.error('Fetch ammo overview error:', err);
@@ -7759,15 +7788,13 @@ app.get('/api/ammo/overview', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/ammo/initial-stock — Define estoque inicial de um calibre (uma única vez)
+// POST /api/ammo/initial-stock — Define estoque inicial de um calibre (uma única vez, isolado por clube)
 app.post('/api/ammo/initial-stock', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  let clubId = currentUser.clubId;
-  if (!clubId && currentUser.role === 'master_admin') {
-    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
-    clubId = cRes.rows[0]?.id;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Você só pode gerenciar o estoque de munições do seu próprio clube.' });
   }
-  if (!clubId) clubId = 'c1';
 
   const { caliber, initialStock } = req.body;
   if (!caliber || initialStock === undefined || initialStock === null) {
@@ -7802,15 +7829,13 @@ app.post('/api/ammo/initial-stock', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/ammo/invoices — Registra entrada de NF de insumos/munição
+// POST /api/ammo/invoices — Registra entrada de NF de insumos/munição (isolado por clube)
 app.post('/api/ammo/invoices', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  let clubId = currentUser.clubId;
-  if (!clubId && currentUser.role === 'master_admin') {
-    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
-    clubId = cRes.rows[0]?.id;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Você só pode registrar Notas Fiscais no seu próprio clube.' });
   }
-  if (!clubId) clubId = 'c1';
 
   const { invoiceNumber, supplier, date, items } = req.body;
   if (!date || !Array.isArray(items) || items.length === 0) {
@@ -7865,12 +7890,10 @@ app.post('/api/ammo/invoices', requireAdmin, async (req, res) => {
 // POST /api/ammo/production — Registra entrada de produção/recarga de munição pelo clube
 app.post('/api/ammo/production', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  let clubId = currentUser.clubId;
-  if (!clubId && currentUser.role === 'master_admin') {
-    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
-    clubId = cRes.rows[0]?.id;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Você só pode registrar produção de munições no seu próprio clube.' });
   }
-  if (!clubId) clubId = 'c1';
 
   const { quantity, date, caliber } = req.body;
   if (!quantity || !date || !caliber) {
@@ -7897,12 +7920,10 @@ app.post('/api/ammo/production', requireAdmin, async (req, res) => {
 // POST /api/ammo/recycled — Registra ponta/reciclado produzido pelo clube
 app.post('/api/ammo/recycled', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  let clubId = currentUser.clubId;
-  if (!clubId && currentUser.role === 'master_admin') {
-    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
-    clubId = cRes.rows[0]?.id;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Você só pode registrar reciclagem de pontas no seu próprio clube.' });
   }
-  if (!clubId) clubId = 'c1';
 
   const { quantity, date, caliber } = req.body;
   if (!quantity || !date || !caliber) {
@@ -7926,8 +7947,14 @@ app.post('/api/ammo/recycled', requireAdmin, async (req, res) => {
   }
 });
 
-// PUT /api/ammo/invoices/:id — Atualiza Nota Fiscal de Insumos/Munições
+// PUT /api/ammo/invoices/:id — Atualiza Nota Fiscal de Insumos/Munições (com checagem estrita de clube)
 app.put('/api/ammo/invoices/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   const { invoiceNumber, supplier, date, items } = req.body;
   if (!date || !Array.isArray(items) || items.length === 0) {
@@ -7942,6 +7969,10 @@ app.put('/api/ammo/invoices/:id', requireAdmin, async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Nota Fiscal não encontrada.' });
     }
+    if (invRes.rows[0].club_id !== clubId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Você só pode editar Notas Fiscais do seu próprio clube.' });
+    }
 
     let totalInvoiceAmount = 0;
     for (const item of items) {
@@ -7951,8 +7982,8 @@ app.put('/api/ammo/invoices/:id', requireAdmin, async (req, res) => {
     }
 
     await client.query(
-      `UPDATE ammo_invoices SET invoice_number = $1, supplier = $2, date = $3, total_amount = $4 WHERE id = $5`,
-      [invoiceNumber || null, supplier || null, date, totalInvoiceAmount, id]
+      `UPDATE ammo_invoices SET invoice_number = $1, supplier = $2, date = $3, total_amount = $4 WHERE id = $5 AND club_id = $6`,
+      [invoiceNumber || null, supplier || null, date, totalInvoiceAmount, id, clubId]
     );
 
     await client.query('DELETE FROM ammo_invoice_items WHERE invoice_id = $1', [id]);
@@ -7983,18 +8014,29 @@ app.put('/api/ammo/invoices/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// DELETE /api/ammo/invoices/:id — Exclui Nota Fiscal de Insumos/Munições
+// DELETE /api/ammo/invoices/:id — Exclui Nota Fiscal de Insumos/Munições (com checagem estrita de clube)
 app.delete('/api/ammo/invoices/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('DELETE FROM ammo_invoice_items WHERE invoice_id = $1', [id]);
-    const r = await client.query('DELETE FROM ammo_invoices WHERE id = $1', [id]);
-    if (r.rowCount === 0) {
+    const check = await client.query('SELECT club_id FROM ammo_invoices WHERE id = $1', [id]);
+    if (check.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Nota Fiscal não encontrada.' });
     }
+    if (check.rows[0].club_id !== clubId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Você só pode excluir Notas Fiscais do seu próprio clube.' });
+    }
+    await client.query('DELETE FROM ammo_invoice_items WHERE invoice_id = $1', [id]);
+    await client.query('DELETE FROM ammo_invoices WHERE id = $1 AND club_id = $2', [id, clubId]);
     await client.query('COMMIT');
     res.json({ success: true, message: 'Nota Fiscal excluída com sucesso.' });
   } catch (err) {
@@ -8006,8 +8048,14 @@ app.delete('/api/ammo/invoices/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// PUT /api/ammo/production/:id — Atualiza produção/recarga de munição
+// PUT /api/ammo/production/:id — Atualiza produção/recarga de munição (com checagem estrita de clube)
 app.put('/api/ammo/production/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   const { quantity, date, caliber } = req.body;
   if (!quantity || !date || !caliber) {
@@ -8016,13 +8064,17 @@ app.put('/api/ammo/production/:id', requireAdmin, async (req, res) => {
   const qty = Math.max(1, Number(quantity) || 0);
 
   try {
-    const r = await pool.query(
-      `UPDATE ammo_productions SET quantity = $1, date = $2, caliber = $3 WHERE id = $4`,
-      [qty, date, caliber, id]
-    );
-    if (r.rowCount === 0) {
+    const check = await pool.query(`SELECT club_id FROM ammo_productions WHERE id = $1`, [id]);
+    if (check.rows.length === 0) {
       return res.status(404).json({ error: 'Registro de produção não encontrado.' });
     }
+    if (check.rows[0].club_id !== clubId) {
+      return res.status(403).json({ error: 'Você só pode editar registros de produção do seu próprio clube.' });
+    }
+    await pool.query(
+      `UPDATE ammo_productions SET quantity = $1, date = $2, caliber = $3 WHERE id = $4 AND club_id = $5`,
+      [qty, date, caliber, id, clubId]
+    );
     res.json({ success: true, message: 'Registro de produção atualizado com sucesso.' });
   } catch (err) {
     console.error('Update ammo production error:', err);
@@ -8030,14 +8082,24 @@ app.put('/api/ammo/production/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// DELETE /api/ammo/production/:id — Exclui produção/recarga de munição
+// DELETE /api/ammo/production/:id — Exclui produção/recarga de munição (com checagem estrita de clube)
 app.delete('/api/ammo/production/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   try {
-    const r = await pool.query(`DELETE FROM ammo_productions WHERE id = $1`, [id]);
-    if (r.rowCount === 0) {
+    const check = await pool.query(`SELECT club_id FROM ammo_productions WHERE id = $1`, [id]);
+    if (check.rows.length === 0) {
       return res.status(404).json({ error: 'Registro de produção não encontrado.' });
     }
+    if (check.rows[0].club_id !== clubId) {
+      return res.status(403).json({ error: 'Você só pode excluir registros de produção do seu próprio clube.' });
+    }
+    await pool.query(`DELETE FROM ammo_productions WHERE id = $1 AND club_id = $2`, [id, clubId]);
     res.json({ success: true, message: 'Registro de produção excluído com sucesso.' });
   } catch (err) {
     console.error('Delete ammo production error:', err);
@@ -8045,8 +8107,14 @@ app.delete('/api/ammo/production/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// PUT /api/ammo/recycled/:id — Atualiza registro de ponta/projétil reciclado
+// PUT /api/ammo/recycled/:id — Atualiza registro de ponta/projétil reciclado (com checagem estrita de clube)
 app.put('/api/ammo/recycled/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   const { quantity, date, caliber } = req.body;
   if (!quantity || !date || !caliber) {
@@ -8055,13 +8123,17 @@ app.put('/api/ammo/recycled/:id', requireAdmin, async (req, res) => {
   const qty = Math.max(1, Number(quantity) || 0);
 
   try {
-    const r = await pool.query(
-      `UPDATE ammo_recycled SET quantity = $1, date = $2, caliber = $3 WHERE id = $4`,
-      [qty, date, caliber, id]
-    );
-    if (r.rowCount === 0) {
+    const check = await pool.query(`SELECT club_id FROM ammo_recycled WHERE id = $1`, [id]);
+    if (check.rows.length === 0) {
       return res.status(404).json({ error: 'Registro de projétil reciclado não encontrado.' });
     }
+    if (check.rows[0].club_id !== clubId) {
+      return res.status(403).json({ error: 'Você só pode editar registros de reciclagem do seu próprio clube.' });
+    }
+    await pool.query(
+      `UPDATE ammo_recycled SET quantity = $1, date = $2, caliber = $3 WHERE id = $4 AND club_id = $5`,
+      [qty, date, caliber, id, clubId]
+    );
     res.json({ success: true, message: 'Registro de projétil reciclado atualizado com sucesso.' });
   } catch (err) {
     console.error('Update recycled ammo error:', err);
@@ -8069,14 +8141,24 @@ app.put('/api/ammo/recycled/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// DELETE /api/ammo/recycled/:id — Exclui registro de ponta/projétil reciclado
+// DELETE /api/ammo/recycled/:id — Exclui registro de ponta/projétil reciclado (com checagem estrita de clube)
 app.delete('/api/ammo/recycled/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   try {
-    const r = await pool.query(`DELETE FROM ammo_recycled WHERE id = $1`, [id]);
-    if (r.rowCount === 0) {
+    const check = await pool.query(`SELECT club_id FROM ammo_recycled WHERE id = $1`, [id]);
+    if (check.rows.length === 0) {
       return res.status(404).json({ error: 'Registro de projétil reciclado não encontrado.' });
     }
+    if (check.rows[0].club_id !== clubId) {
+      return res.status(403).json({ error: 'Você só pode excluir registros de reciclagem do seu próprio clube.' });
+    }
+    await pool.query(`DELETE FROM ammo_recycled WHERE id = $1 AND club_id = $2`, [id, clubId]);
     res.json({ success: true, message: 'Registro de projétil reciclado excluído com sucesso.' });
   } catch (err) {
     console.error('Delete recycled ammo error:', err);
@@ -8084,56 +8166,64 @@ app.delete('/api/ammo/recycled/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/ammo/allocations — Aloca munições do clube para o atleta
+// POST /api/ammo/allocations — Aloca munições do clube para o atleta (independente de calibre, isolado por clube)
 app.post('/api/ammo/allocations', requireAdmin, async (req, res) => {
   const currentUser = (req as any).user as User;
-  let clubId = currentUser.clubId;
-  if (!clubId && currentUser.role === 'master_admin') {
-    const cRes = await pool.query('SELECT id FROM clubs ORDER BY created_at ASC LIMIT 1');
-    clubId = cRes.rows[0]?.id;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Você só pode atribuir munições no seu próprio clube.' });
   }
-  if (!clubId) clubId = 'c1';
 
-  const { userId, date, notes, items } = req.body;
-  if (!userId || !date || !Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ error: 'Atleta, Data e ao menos um calibre com quantidade são obrigatórios.' });
+  const { userId, date, notes, quantity, items } = req.body;
+  const resolvedQty = Number(quantity) > 0
+    ? Math.trunc(Number(quantity))
+    : Array.isArray(items)
+      ? items.reduce((sum: number, it: any) => sum + Math.max(0, Math.trunc(Number(it.quantity) || 0)), 0)
+      : 0;
+
+  if (!userId || !date || resolvedQty <= 0) {
+    return res.status(400).json({ error: 'Atleta, Data e Quantidade maior que zero são obrigatórios.' });
   }
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+
+    // Validação estrita de vínculo: o atleta deve estar vinculado ao clube que está alocando munições
+    const athleteRes = await client.query('SELECT id, club_id, full_name FROM users WHERE id = $1', [userId]);
+    if (athleteRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Atleta não encontrado.' });
+    }
+    if (athleteRes.rows[0].club_id !== clubId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Você só pode atribuir munições para atletas filiados ao seu clube.' });
+    }
+
     const allocationId = `alloc_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
     await client.query(
-      `INSERT INTO ammo_athlete_allocations (id, club_id, user_id, date, notes)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [allocationId, clubId, userId, date, notes || null]
+      `INSERT INTO ammo_athlete_allocations (id, club_id, user_id, date, quantity, notes)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [allocationId, clubId, userId, date, resolvedQty, notes || null]
     );
 
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const itemId = `alloci_${allocationId}_${i}`;
-      const qty = Math.max(1, Number(item.quantity) || 0);
-      const caliber = item.caliber;
+    const itemId = `alloci_${allocationId}_0`;
+    await client.query(
+      `INSERT INTO ammo_athlete_allocation_items (id, allocation_id, caliber, quantity)
+       VALUES ($1, $2, 'LIVRE', $3)`,
+      [itemId, allocationId, resolvedQty]
+    );
 
-      await client.query(
-        `INSERT INTO ammo_athlete_allocation_items (id, allocation_id, caliber, quantity)
-         VALUES ($1, $2, $3, $4)`,
-        [itemId, allocationId, caliber, qty]
-      );
-
-      // Increment athlete's balance for this caliber (compensa saldo negativo caso exista)
-      await adjustAthleteAmmoBalance(client, {
-        userId,
-        clubId,
-        caliber,
-        delta: qty,
-        createIfMissing: true,
-      });
-    }
+    // Soma ao saldo unificado (independente de calibre) do atleta neste clube
+    await creditAthleteClubAmmo(client, {
+      userId,
+      clubId,
+      amount: resolvedQty,
+    });
 
     await client.query('COMMIT');
-    res.status(201).json({ success: true, message: 'Munições atribuídas ao atleta com sucesso.' });
+    res.status(201).json({ success: true, message: `${resolvedQty} munições atribuídas ao atleta com sucesso (uso livre em qualquer calibre).` });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('Create ammo allocation error:', err);
@@ -8143,12 +8233,24 @@ app.post('/api/ammo/allocations', requireAdmin, async (req, res) => {
   }
 });
 
-// PUT /api/ammo/allocations/:id — Atualiza uma atribuição de munição existente
+// PUT /api/ammo/allocations/:id — Atualiza uma atribuição de munição existente (independente de calibre, isolado por clube)
 app.put('/api/ammo/allocations/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
-  const { date, notes, items } = req.body;
-  if (!date || !Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ error: 'Data e ao menos um calibre com quantidade são obrigatórios.' });
+  const { date, notes, quantity, items } = req.body;
+  const newQty = Number(quantity) > 0
+    ? Math.trunc(Number(quantity))
+    : Array.isArray(items)
+      ? items.reduce((sum: number, it: any) => sum + Math.max(0, Math.trunc(Number(it.quantity) || 0)), 0)
+      : 0;
+
+  if (!date || newQty <= 0) {
+    return res.status(400).json({ error: 'Data e Quantidade maior que zero são obrigatórios.' });
   }
 
   const client = await pool.connect();
@@ -8160,50 +8262,34 @@ app.put('/api/ammo/allocations/:id', requireAdmin, async (req, res) => {
       return res.status(404).json({ error: 'Atribuição não encontrada.' });
     }
     const alloc = allocRes.rows[0];
-    const userId = alloc.user_id;
-
-    // Deduct old item quantities from athlete's balance (permite ir ao negativo se o atleta já consumiu)
-    const oldItemsRes = await client.query('SELECT * FROM ammo_athlete_allocation_items WHERE allocation_id = $1', [id]);
-    for (const oldItem of oldItemsRes.rows) {
-      const oldQty = Number(oldItem.quantity) || 0;
-      const oldCaliber = oldItem.caliber;
-      await adjustAthleteAmmoBalance(client, {
-        userId,
-        clubId: alloc.club_id,
-        caliber: oldCaliber,
-        delta: -oldQty,
-        createIfMissing: true,
-      });
+    if (alloc.club_id !== clubId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Você só pode editar atribuições do seu próprio clube.' });
     }
 
-    // Update allocation master row
+    const oldItemsRes = await client.query('SELECT quantity FROM ammo_athlete_allocation_items WHERE allocation_id = $1', [id]);
+    const oldQty = Number(alloc.quantity) > 0
+      ? Number(alloc.quantity)
+      : oldItemsRes.rows.reduce((sum: number, r: any) => sum + (Number(r.quantity) || 0), 0);
+
     await client.query(
-      `UPDATE ammo_athlete_allocations SET date = $1, notes = $2 WHERE id = $3`,
-      [date, notes || null, id]
+      `UPDATE ammo_athlete_allocations SET date = $1, notes = $2, quantity = $3 WHERE id = $4 AND club_id = $5`,
+      [date, notes || null, newQty, id, clubId]
     );
 
-    // Delete old items
     await client.query('DELETE FROM ammo_athlete_allocation_items WHERE allocation_id = $1', [id]);
+    await client.query(
+      `INSERT INTO ammo_athlete_allocation_items (id, allocation_id, caliber, quantity)
+       VALUES ($1, $2, 'LIVRE', $3)`,
+      [`alloci_${id}_0_${Date.now()}`, id, newQty]
+    );
 
-    // Insert new items and add to athlete balance
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const itemId = `alloci_${id}_${i}_${Date.now()}`;
-      const qty = Math.max(1, Number(item.quantity) || 0);
-      const caliber = item.caliber;
-
-      await client.query(
-        `INSERT INTO ammo_athlete_allocation_items (id, allocation_id, caliber, quantity)
-         VALUES ($1, $2, $3, $4)`,
-        [itemId, id, caliber, qty]
-      );
-
-      await adjustAthleteAmmoBalance(client, {
-        userId,
+    const delta = newQty - oldQty;
+    if (delta !== 0) {
+      await clampAdjustAthleteClubAmmo(client, {
+        userId: alloc.user_id,
         clubId: alloc.club_id,
-        caliber,
-        delta: qty,
-        createIfMissing: true,
+        delta,
       });
     }
 
@@ -8218,8 +8304,14 @@ app.put('/api/ammo/allocations/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// DELETE /api/ammo/allocations/:id — Exclui uma atribuição de munição e ajusta o saldo do atleta
+// DELETE /api/ammo/allocations/:id — Exclui uma atribuição de munição e ajusta o saldo do atleta (mínimo 0, isolado por clube)
 app.delete('/api/ammo/allocations/:id', requireAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { clubId, forbidden } = await resolveAmmoClubScope(req, currentUser);
+  if (forbidden || !clubId) {
+    return res.status(403).json({ error: 'Acesso negado ao clube informado.' });
+  }
+
   const { id } = req.params;
   const client = await pool.connect();
   try {
@@ -8230,24 +8322,26 @@ app.delete('/api/ammo/allocations/:id', requireAdmin, async (req, res) => {
       return res.status(404).json({ error: 'Atribuição não encontrada.' });
     }
     const alloc = allocRes.rows[0];
-    const userId = alloc.user_id;
+    if (alloc.club_id !== clubId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Você só pode excluir atribuições do seu próprio clube.' });
+    }
 
-    // Deduct allocated quantities from athlete's balance (permite ir ao negativo se o atleta já consumiu)
-    const itemsRes = await client.query('SELECT * FROM ammo_athlete_allocation_items WHERE allocation_id = $1', [id]);
-    for (const item of itemsRes.rows) {
-      const qty = Number(item.quantity) || 0;
-      const caliber = item.caliber;
-      await adjustAthleteAmmoBalance(client, {
-        userId,
+    const oldItemsRes = await client.query('SELECT quantity FROM ammo_athlete_allocation_items WHERE allocation_id = $1', [id]);
+    const oldQty = Number(alloc.quantity) > 0
+      ? Number(alloc.quantity)
+      : oldItemsRes.rows.reduce((sum: number, r: any) => sum + (Number(r.quantity) || 0), 0);
+
+    if (oldQty > 0) {
+      await clampAdjustAthleteClubAmmo(client, {
+        userId: alloc.user_id,
         clubId: alloc.club_id,
-        caliber,
-        delta: -qty,
-        createIfMissing: true,
+        delta: -oldQty,
       });
     }
 
     await client.query('DELETE FROM ammo_athlete_allocation_items WHERE allocation_id = $1', [id]);
-    await client.query('DELETE FROM ammo_athlete_allocations WHERE id = $1', [id]);
+    await client.query('DELETE FROM ammo_athlete_allocations WHERE id = $1 AND club_id = $2', [id, clubId]);
 
     await client.query('COMMIT');
     res.json({ success: true, message: 'Atribuição de munição excluída com sucesso.' });
@@ -8260,23 +8354,38 @@ app.delete('/api/ammo/allocations/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// GET /api/ammo/athlete-balances/:userId — Saldo de munições do atleta por calibre (positivos e negativos)
+// GET /api/ammo/athlete-balances/:userId — Saldo unificado de munições do atleta (independente de calibre, mínimo 0)
 app.get('/api/ammo/athlete-balances/:userId', requireAuth, async (req, res) => {
   const { userId } = req.params;
+  const requestedClubId = String(req.query.clubId || '').trim();
   try {
-    const r = await pool.query(
-      `SELECT * FROM ammo_athlete_balances WHERE user_id = $1 AND balance <> 0 ORDER BY caliber ASC`,
-      [userId]
-    );
+    const r = requestedClubId
+      ? await pool.query(
+          `SELECT b.*, c.name AS club_name
+           FROM ammo_athlete_club_balances b
+           LEFT JOIN clubs c ON c.id = b.club_id
+           WHERE b.user_id = $1 AND b.club_id = $2 AND b.balance > 0`,
+          [userId, requestedClubId]
+        )
+      : await pool.query(
+          `SELECT b.*, c.name AS club_name
+           FROM ammo_athlete_club_balances b
+           LEFT JOIN clubs c ON c.id = b.club_id
+           WHERE b.user_id = $1 AND b.balance > 0
+           ORDER BY b.updated_at DESC`,
+          [userId]
+        );
     const balances: AmmoAthleteBalance[] = r.rows.map(b => ({
       id: b.id,
       userId: b.user_id,
       clubId: b.club_id,
-      caliber: b.caliber,
-      balance: Number(b.balance) || 0,
+      clubName: b.club_name || undefined,
+      caliber: 'Livre (qualquer calibre)',
+      balance: Math.max(0, Number(b.balance) || 0),
       updatedAt: b.updated_at
     }));
-    res.json({ balances });
+    const totalBalance = Math.max(0, balances.reduce((sum, b) => sum + b.balance, 0));
+    res.json({ totalBalance, balances });
   } catch (err) {
     console.error('Fetch athlete ammo balances error:', err);
     res.status(500).json({ error: 'Erro ao buscar saldo de munições do atleta.' });
@@ -8872,18 +8981,16 @@ app.post('/api/trainings', requireAuth, async (req, res) => {
       ]
     );
 
-    // Abate automático do saldo do atleta se a munição for do clube.
-    // Caso o atleta não tenha munição atribuída (ou saldo insuficiente), o saldo é contabilizado no negativo.
-    if (club > 0) {
-      const cal = await resolveCaliberForAmmo(client, weaponCaliber, weaponId);
-      if (cal) {
-        await adjustAthleteAmmoBalance(client, {
-          userId: finalUserId,
-          clubId: effectiveClubId,
-          caliber: cal,
-          delta: -club,
-          createIfMissing: true,
-        });
+    // Abate automático do saldo unificado (independente de calibre) do atleta no clube.
+    // O saldo nunca fica abaixo de 0; grava exatamente quanto foi abatido em ammo_deducted.
+    if (club > 0 && effectiveClubId) {
+      const deducted = await debitAthleteClubAmmo(client, {
+        userId: finalUserId,
+        clubId: effectiveClubId,
+        amount: club,
+      });
+      if (deducted > 0) {
+        await client.query(`UPDATE trainings SET ammo_deducted = $1 WHERE id = $2`, [deducted, r.rows[0].id]);
       }
     }
 
@@ -8933,21 +9040,16 @@ app.patch('/api/trainings/validate-batch', requireAdmin, async (req, res) => {
           params.push(allowedClubId);
           deleteQuery += ` AND (t.club_id = $2 OR t.user_id IN (SELECT id FROM users WHERE club_id = $2))`;
         }
-        deleteQuery += ` RETURNING t.id, t.user_id, t.club_id, t.weapon_id, t.weapon_caliber, t.club_ammo_shots`;
+        deleteQuery += ` RETURNING t.id, t.user_id, t.club_id, t.ammo_deducted`;
         const deleted = await client.query(deleteQuery, params);
         for (const row of deleted.rows) {
-          const clubShots = Number(row.club_ammo_shots) || 0;
-          if (clubShots > 0) {
-            const cal = await resolveCaliberForAmmo(client, row.weapon_caliber, row.weapon_id);
-            if (cal) {
-              await adjustAthleteAmmoBalance(client, {
-                userId: row.user_id,
-                clubId: row.club_id || null,
-                caliber: cal,
-                delta: clubShots,
-                createIfMissing: false,
-              });
-            }
+          const refund = Number(row.ammo_deducted) || 0;
+          if (refund > 0 && row.club_id) {
+            await creditAthleteClubAmmo(client, {
+              userId: row.user_id,
+              clubId: row.club_id,
+              amount: refund,
+            });
           }
         }
         await client.query('COMMIT');
@@ -9115,23 +9217,18 @@ app.patch('/api/trainings/:id/validate', requireAdmin, async (req, res) => {
       try {
         await client.query('BEGIN');
         const delRes = await client.query(
-          `DELETE FROM trainings WHERE id = $1 RETURNING user_id, club_id, weapon_id, weapon_caliber, club_ammo_shots`,
+          `DELETE FROM trainings WHERE id = $1 RETURNING user_id, club_id, ammo_deducted`,
           [id]
         );
         if (delRes.rows.length > 0) {
           const row = delRes.rows[0];
-          const clubShots = Number(row.club_ammo_shots) || 0;
-          if (clubShots > 0) {
-            const cal = await resolveCaliberForAmmo(client, row.weapon_caliber, row.weapon_id);
-            if (cal) {
-              await adjustAthleteAmmoBalance(client, {
-                userId: row.user_id,
-                clubId: row.club_id || null,
-                caliber: cal,
-                delta: clubShots,
-                createIfMissing: false,
-              });
-            }
+          const refund = Number(row.ammo_deducted) || 0;
+          if (refund > 0 && row.club_id) {
+            await creditAthleteClubAmmo(client, {
+              userId: row.user_id,
+              clubId: row.club_id,
+              amount: refund,
+            });
           }
         }
         await client.query('COMMIT');
@@ -9264,23 +9361,18 @@ app.delete('/api/trainings/:id', requireAuth, async (req, res) => {
     try {
       await client.query('BEGIN');
       const delRes = await client.query(
-        `DELETE FROM trainings WHERE id = $1 RETURNING user_id, club_id, weapon_id, weapon_caliber, club_ammo_shots`,
+        `DELETE FROM trainings WHERE id = $1 RETURNING user_id, club_id, ammo_deducted`,
         [id]
       );
       if (delRes.rows.length > 0) {
         const row = delRes.rows[0];
-        const clubShots = Number(row.club_ammo_shots) || 0;
-        if (clubShots > 0) {
-          const cal = await resolveCaliberForAmmo(client, row.weapon_caliber, row.weapon_id);
-          if (cal) {
-            await adjustAthleteAmmoBalance(client, {
-              userId: row.user_id,
-              clubId: row.club_id || null,
-              caliber: cal,
-              delta: clubShots,
-              createIfMissing: false,
-            });
-          }
+        const refund = Number(row.ammo_deducted) || 0;
+        if (refund > 0 && row.club_id) {
+          await creditAthleteClubAmmo(client, {
+            userId: row.user_id,
+            clubId: row.club_id,
+            amount: refund,
+          });
         }
       }
       await client.query('COMMIT');
@@ -11469,7 +11561,7 @@ app.get('/api/club-invoices/unbilled-summary', requireAuth, async (req, res) => 
          LEFT JOIN clubs cl ON cl.id = ch.club_id
          LEFT JOIN clubs dcl ON dcl.id = r.club_id
          LEFT JOIN users u ON u.id = r.user_id
-         WHERE r.club_invoice_id IS NULL AND r.club_owed_amount IS NOT NULL AND ch.club_id = $1`,
+         WHERE r.club_invoice_id IS NULL AND r.club_owed_amount IS NOT NULL AND r.payment_status != 'approved' AND ch.club_id = $1`,
         [requestedCreditorClubId]
       );
       const idscRows = await pool.query(
@@ -11486,7 +11578,7 @@ app.get('/api/club-invoices/unbilled-summary', requireAuth, async (req, res) => 
          LEFT JOIN clubs cl ON cl.id = ic.club_id
          LEFT JOIN clubs dcl ON dcl.id = ir.club_id
          LEFT JOIN users u ON u.id = ir.user_id
-         WHERE ir.club_invoice_id IS NULL AND ir.club_owed_amount IS NOT NULL AND ic.club_id = $1`,
+         WHERE ir.club_invoice_id IS NULL AND ir.club_owed_amount IS NOT NULL AND ir.payment_status != 'approved' AND ic.club_id = $1`,
         [requestedCreditorClubId]
       );
 
@@ -11562,7 +11654,7 @@ app.get('/api/club-invoices/unbilled-summary', requireAuth, async (req, res) => 
        LEFT JOIN clubs cl ON cl.id = ch.club_id
        LEFT JOIN clubs dcl ON dcl.id = r.club_id
        LEFT JOIN users u ON u.id = r.user_id
-       WHERE r.club_invoice_id IS NULL AND r.club_owed_amount IS NOT NULL ${clubFilter}`,
+       WHERE r.club_invoice_id IS NULL AND r.club_owed_amount IS NOT NULL AND r.payment_status != 'approved' ${clubFilter}`,
       params
     );
     const idscRows = await pool.query(
@@ -11579,7 +11671,7 @@ app.get('/api/club-invoices/unbilled-summary', requireAuth, async (req, res) => 
        LEFT JOIN clubs cl ON cl.id = ic.club_id
        LEFT JOIN clubs dcl ON dcl.id = ir.club_id
        LEFT JOIN users u ON u.id = ir.user_id
-       WHERE ir.club_invoice_id IS NULL AND ir.club_owed_amount IS NOT NULL ${clubFilterIdsc}`,
+       WHERE ir.club_invoice_id IS NULL AND ir.club_owed_amount IS NOT NULL AND ir.payment_status != 'approved' ${clubFilterIdsc}`,
       params
     );
 
@@ -11658,7 +11750,7 @@ app.post('/api/club-invoices/generate', requireAuth, async (req, res) => {
     const champRows = await pool.query(
       `SELECT r.id, r.club_owed_amount FROM registrations r
        JOIN championships ch ON ch.id = r.championship_id
-       WHERE r.club_id = $1 AND ch.club_id = $2 AND r.club_invoice_id IS NULL AND r.club_owed_amount IS NOT NULL
+       WHERE r.club_id = $1 AND ch.club_id = $2 AND r.club_invoice_id IS NULL AND r.club_owed_amount IS NOT NULL AND r.payment_status != 'approved'
        ${championshipId ? 'AND ch.id = $3' : ''}`,
       championshipId ? [clubId, creditorClubId, championshipId] : [clubId, creditorClubId]
     );
@@ -11669,7 +11761,7 @@ app.post('/api/club-invoices/generate', requireAuth, async (req, res) => {
          JOIN idsc_courses co ON co.id = ir.course_id
          JOIN idsc_stages st ON st.id = co.stage_id
          JOIN idsc_championships ic ON ic.id = st.championship_id
-         WHERE ir.club_id = $1 AND ic.club_id = $2 AND ir.club_invoice_id IS NULL AND ir.club_owed_amount IS NOT NULL`,
+         WHERE ir.club_id = $1 AND ic.club_id = $2 AND ir.club_invoice_id IS NULL AND ir.club_owed_amount IS NOT NULL AND ir.payment_status != 'approved'`,
         [clubId, creditorClubId]
       );
 
@@ -11801,10 +11893,14 @@ app.get('/api/club-invoices', requireAuth, async (req, res) => {
           creditorClubName: r.creditor_club_name,
           totalAmount: Number(r.total_amount),
           status: r.status,
+          paymentGateway: r.payment_gateway || 'sicoob',
           pixCopiaECola: r.pix_copia_e_cola,
           txId: r.tx_id,
           createdAt: r.created_at,
           approvedAt: r.approved_at,
+          manualPaymentMethod: r.manual_payment_method || undefined,
+          manualPaymentNote: r.manual_payment_note || undefined,
+          manualPaidByUserId: r.manual_paid_by_user_id || undefined,
         })),
       });
     }
@@ -11840,15 +11936,375 @@ app.get('/api/club-invoices', requireAuth, async (req, res) => {
         creditorClubName: r.creditor_club_name,
         totalAmount: Number(r.total_amount),
         status: r.status,
+        paymentGateway: r.payment_gateway || 'sicoob',
         pixCopiaECola: r.pix_copia_e_cola,
         txId: r.tx_id,
         createdAt: r.created_at,
         approvedAt: r.approved_at,
+        manualPaymentMethod: r.manual_payment_method || undefined,
+        manualPaymentNote: r.manual_payment_note || undefined,
+        manualPaidByUserId: r.manual_paid_by_user_id || undefined,
       })),
     });
   } catch (err) {
     console.error('Fetch club invoices error:', err);
     res.status(500).json({ error: 'Erro ao buscar faturas.' });
+  }
+});
+
+// Helper para mapear forma de pagamento manual (label amigável) para enum do banco em registrations.payment_method
+function mapManualPaymentMethodToDb(rawMethod: string): string {
+  const m = String(rawMethod || '').trim().toLowerCase();
+  if (m === 'pix' || m === 'pix_externo') return 'pix';
+  if (m === 'dinheiro' || m === 'cash') return 'cash';
+  if (m === 'transferencia' || m === 'bank_transfer' || m === 'ted' || m === 'doc') return 'bank_transfer';
+  if (m === 'cartao_credito' || m === 'credit_card') return 'credit_card';
+  if (m === 'cartao_debito' || m === 'debit_card') return 'debit_card';
+  if (m === 'boleto' || m === 'ticket') return 'ticket';
+  return 'manual';
+}
+
+// POST /api/finance/registrations/manual-settle — Baixa manual de inscrições pendentes (Clube Master / Franquia)
+// Permite baixar em lote ou individualmente inscrições diretas ou via clube filiado pagas por fora do sistema.
+app.post('/api/finance/registrations/manual-settle', requireFranchiseAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const { registrationIds = [], idscRegistrationIds = [], paymentMethod, paidAt, paymentNote } = req.body as {
+    registrationIds?: string[];
+    idscRegistrationIds?: string[];
+    paymentMethod?: string;
+    paidAt?: string;
+    paymentNote?: string;
+  };
+
+  const regIds = Array.isArray(registrationIds) ? Array.from(new Set(registrationIds.filter(Boolean))) : [];
+  const idscIds = Array.isArray(idscRegistrationIds) ? Array.from(new Set(idscRegistrationIds.filter(Boolean))) : [];
+
+  if (regIds.length === 0 && idscIds.length === 0) {
+    return res.status(400).json({ error: 'Selecione ao menos uma inscrição pendente para dar baixa.' });
+  }
+  if (!paymentMethod || !String(paymentMethod).trim()) {
+    return res.status(400).json({ error: 'Informe a forma de pagamento recebida.' });
+  }
+
+  const paidDateIso = paidAt && /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt).trim())
+    ? String(paidAt).trim()
+    : new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const paidAtTimestamp = `${paidDateIso}T12:00:00-03:00`;
+  const dbMethod = mapManualPaymentMethodToDb(paymentMethod);
+  const cleanMethod = String(paymentMethod).trim();
+  const cleanNote = paymentNote ? String(paymentNote).trim().slice(0, 500) : null;
+  const isMaster = currentUser.role === 'master_admin';
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    let settledCount = 0;
+    let totalSettledAmount = 0;
+    const createdInvoiceIds: string[] = [];
+    const touchedInvoiceIds = new Set<string>();
+
+    // Agrupa inscrições de clubes filiados ainda não faturadas para gerar fatura já quitada (manual)
+    const unbilledGroups = new Map<string, {
+      debtorClubId: string;
+      creditorClubId: string;
+      regIds: string[];
+      idscIds: string[];
+      totalAmount: number;
+    }>();
+
+    // 1. Inscrições de campeonatos tradicionais
+    if (regIds.length > 0) {
+      const rowsRes = await client.query(
+        `SELECT r.id, r.club_id, r.valor_pago, r.club_owed_amount, r.club_invoice_id, r.payment_status,
+                ch.club_id AS creditor_club_id
+         FROM registrations r
+         JOIN championships ch ON ch.id = r.championship_id
+         WHERE r.id = ANY($1::text[])`,
+        [regIds]
+      );
+
+      for (const row of rowsRes.rows) {
+        if (!isMaster && row.creditor_club_id && currentUser.clubId && row.creditor_club_id !== currentUser.clubId) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({ error: 'Você só pode dar baixa em inscrições de campeonatos da sua franquia.' });
+        }
+        if (row.payment_status === 'approved') continue;
+
+        const netAmount = row.club_owed_amount != null ? Number(row.club_owed_amount) : (Number(row.valor_pago) || 0);
+        totalSettledAmount += netAmount;
+        settledCount += 1;
+
+        if (row.club_owed_amount != null && !row.club_invoice_id && row.club_id && row.creditor_club_id) {
+          const key = `${row.club_id}::${row.creditor_club_id}`;
+          if (!unbilledGroups.has(key)) {
+            unbilledGroups.set(key, {
+              debtorClubId: row.club_id,
+              creditorClubId: row.creditor_club_id,
+              regIds: [],
+              idscIds: [],
+              totalAmount: 0,
+            });
+          }
+          const grp = unbilledGroups.get(key)!;
+          grp.regIds.push(row.id);
+          grp.totalAmount += Number(row.club_owed_amount) || 0;
+        } else {
+          if (row.club_invoice_id) touchedInvoiceIds.add(row.club_invoice_id);
+          await client.query(
+            `UPDATE registrations
+             SET payment_status = 'approved',
+                 approved_at = $1,
+                 data_pagamento = $2,
+                 payment_method = $3,
+                 manual_payment_method = $4,
+                 manual_payment_note = $5,
+                 manual_paid_by_user_id = $6
+             WHERE id = $7`,
+            [paidAtTimestamp, paidDateIso, dbMethod, cleanMethod, cleanNote, currentUser.id, row.id]
+          );
+        }
+      }
+    }
+
+    // 2. Inscrições IDSC (quando acionado pelo Financeiro da Franquia)
+    if (idscIds.length > 0) {
+      const idscRes = await client.query(
+        `SELECT ir.id, ir.club_id, ir.valor_pago, ir.club_owed_amount, ir.club_invoice_id, ir.payment_status,
+                ic.club_id AS creditor_club_id
+         FROM idsc_registrations ir
+         JOIN idsc_courses co ON co.id = ir.course_id
+         JOIN idsc_stages st ON st.id = co.stage_id
+         JOIN idsc_championships ic ON ic.id = st.championship_id
+         WHERE ir.id = ANY($1::text[])`,
+        [idscIds]
+      );
+
+      for (const row of idscRes.rows) {
+        if (!isMaster && row.creditor_club_id && currentUser.clubId && row.creditor_club_id !== currentUser.clubId) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({ error: 'Você só pode dar baixa em inscrições IDSC da sua franquia.' });
+        }
+        if (row.payment_status === 'approved') continue;
+
+        const netAmount = row.club_owed_amount != null ? Number(row.club_owed_amount) : (Number(row.valor_pago) || 0);
+        totalSettledAmount += netAmount;
+        settledCount += 1;
+
+        if (row.club_owed_amount != null && !row.club_invoice_id && row.club_id && row.creditor_club_id) {
+          const key = `${row.club_id}::${row.creditor_club_id}`;
+          if (!unbilledGroups.has(key)) {
+            unbilledGroups.set(key, {
+              debtorClubId: row.club_id,
+              creditorClubId: row.creditor_club_id,
+              regIds: [],
+              idscIds: [],
+              totalAmount: 0,
+            });
+          }
+          const grp = unbilledGroups.get(key)!;
+          grp.idscIds.push(row.id);
+          grp.totalAmount += Number(row.club_owed_amount) || 0;
+        } else {
+          if (row.club_invoice_id) touchedInvoiceIds.add(row.club_invoice_id);
+          await client.query(
+            `UPDATE idsc_registrations
+             SET payment_status = 'approved',
+                 approved_at = $1::timestamptz,
+                 payment_method = $2,
+                 manual_payment_method = $3,
+                 manual_payment_note = $4,
+                 manual_paid_by_user_id = $5
+             WHERE id = $6`,
+            [paidAtTimestamp, dbMethod, cleanMethod, cleanNote, currentUser.id, row.id]
+          );
+        }
+      }
+    }
+
+    if (settledCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Nenhuma inscrição pendente localizada para baixa (todas já estão pagas).' });
+    }
+
+    // 3. Para inscrições de clubes filiados não faturadas, gera fatura manual já quitada para sincronizar Financeiro da Franquia e do Clube
+    for (const grp of unbilledGroups.values()) {
+      const invoiceId = `inv_manual_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      await client.query(
+        `INSERT INTO club_invoices (
+           id, club_id, creditor_club_id, total_amount, status, payment_gateway,
+           approved_at, created_at, created_by_user_id,
+           manual_payment_method, manual_payment_note, manual_paid_by_user_id
+         )
+         VALUES ($1, $2, $3, $4, 'approved', 'manual', $5::timestamptz, NOW(), $6, $7, $8, $6)`,
+        [invoiceId, grp.debtorClubId, grp.creditorClubId, grp.totalAmount.toFixed(2), paidAtTimestamp, currentUser.id, cleanMethod, cleanNote]
+      );
+      createdInvoiceIds.push(invoiceId);
+
+      if (grp.regIds.length > 0) {
+        await client.query(
+          `UPDATE registrations
+           SET payment_status = 'approved',
+               approved_at = $1,
+               data_pagamento = $2,
+               payment_method = $3,
+               club_invoice_id = $4,
+               manual_payment_method = $5,
+               manual_payment_note = $6,
+               manual_paid_by_user_id = $7
+           WHERE id = ANY($8::text[])`,
+          [paidAtTimestamp, paidDateIso, dbMethod, invoiceId, cleanMethod, cleanNote, currentUser.id, grp.regIds]
+        );
+      }
+      if (grp.idscIds.length > 0) {
+        await client.query(
+          `UPDATE idsc_registrations
+           SET payment_status = 'approved',
+               approved_at = $1::timestamptz,
+               payment_method = $2,
+               club_invoice_id = $3,
+               manual_payment_method = $4,
+               manual_payment_note = $5,
+               manual_paid_by_user_id = $6
+           WHERE id = ANY($7::text[])`,
+          [paidAtTimestamp, dbMethod, invoiceId, cleanMethod, cleanNote, currentUser.id, grp.idscIds]
+        );
+      }
+    }
+
+    // 4. Sincroniza eventuais club_invoices pendentes cujas inscrições acabaram de ser quitadas manualmente
+    for (const invId of touchedInvoiceIds) {
+      const remReg = await client.query(
+        `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(club_owed_amount), 0) AS rem_total
+         FROM registrations WHERE club_invoice_id = $1 AND payment_status != 'approved'`,
+        [invId]
+      );
+      const remIdsc = await client.query(
+        `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(club_owed_amount), 0) AS rem_total
+         FROM idsc_registrations WHERE club_invoice_id = $1 AND payment_status != 'approved'`,
+        [invId]
+      );
+      const remainingCount = (Number(remReg.rows[0]?.cnt) || 0) + (Number(remIdsc.rows[0]?.cnt) || 0);
+      if (remainingCount === 0) {
+        await client.query(
+          `UPDATE club_invoices
+           SET status = 'approved',
+               approved_at = $1::timestamptz,
+               manual_payment_method = $2,
+               manual_payment_note = $3,
+               manual_paid_by_user_id = $4
+           WHERE id = $5 AND status != 'approved'`,
+          [paidAtTimestamp, cleanMethod, cleanNote, currentUser.id, invId]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({
+      success: true,
+      settledCount,
+      totalAmount: Number(totalSettledAmount.toFixed(2)),
+      createdInvoiceIds,
+      message: `Baixa manual confirmada para ${settledCount} inscrição(ões) (R$ ${totalSettledAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}).`,
+    });
+  } catch (err: any) {
+    await client.query('ROLLBACK');
+    console.error('Manual settle registrations error:', err);
+    res.status(500).json({ error: err.message || 'Erro ao registrar baixa manual de pagamentos.' });
+  } finally {
+    client.release();
+  }
+});
+
+// POST /api/club-invoices/:id/manual-settle — Baixa manual de uma fatura de clube já emitida e pendente
+app.post('/api/club-invoices/:id/manual-settle', requireFranchiseAdmin, async (req, res) => {
+  const currentUser = (req as any).user as User;
+  const invoiceId = req.params.id;
+  const { paymentMethod, paidAt, paymentNote } = req.body as {
+    paymentMethod?: string;
+    paidAt?: string;
+    paymentNote?: string;
+  };
+
+  if (!paymentMethod || !String(paymentMethod).trim()) {
+    return res.status(400).json({ error: 'Informe a forma de pagamento recebida.' });
+  }
+
+  const paidDateIso = paidAt && /^\d{4}-\d{2}-\d{2}$/.test(String(paidAt).trim())
+    ? String(paidAt).trim()
+    : new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const paidAtTimestamp = `${paidDateIso}T12:00:00-03:00`;
+  const dbMethod = mapManualPaymentMethodToDb(paymentMethod);
+  const cleanMethod = String(paymentMethod).trim();
+  const cleanNote = paymentNote ? String(paymentNote).trim().slice(0, 500) : null;
+  const isMaster = currentUser.role === 'master_admin';
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const invRes = await client.query(`SELECT * FROM club_invoices WHERE id = $1`, [invoiceId]);
+    if (invRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Fatura não encontrada.' });
+    }
+    const inv = invRes.rows[0];
+    if (!isMaster && inv.creditor_club_id !== currentUser.clubId) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Você só pode baixar faturas devidas à sua franquia.' });
+    }
+    if (inv.status === 'approved') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Esta fatura já está quitada.' });
+    }
+    if (inv.status === 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Fatura cancelada não pode receber baixa manual.' });
+    }
+
+    await client.query(
+      `UPDATE club_invoices
+       SET status = 'approved',
+           approved_at = $1::timestamptz,
+           manual_payment_method = $2,
+           manual_payment_note = $3,
+           manual_paid_by_user_id = $4
+       WHERE id = $5`,
+      [paidAtTimestamp, cleanMethod, cleanNote, currentUser.id, invoiceId]
+    );
+
+    await client.query(
+      `UPDATE registrations
+       SET payment_status = 'approved',
+           approved_at = $1,
+           data_pagamento = $2,
+           payment_method = $3,
+           manual_payment_method = $4,
+           manual_payment_note = $5,
+           manual_paid_by_user_id = $6
+       WHERE club_invoice_id = $7 AND payment_status != 'approved'`,
+      [paidAtTimestamp, paidDateIso, dbMethod, cleanMethod, cleanNote, currentUser.id, invoiceId]
+    );
+
+    await client.query(
+      `UPDATE idsc_registrations
+       SET payment_status = 'approved',
+           approved_at = $1::timestamptz,
+           payment_method = $2,
+           manual_payment_method = $3,
+           manual_payment_note = $4,
+           manual_paid_by_user_id = $5
+       WHERE club_invoice_id = $6 AND payment_status != 'approved'`,
+      [paidAtTimestamp, dbMethod, cleanMethod, cleanNote, currentUser.id, invoiceId]
+    );
+
+    await client.query('COMMIT');
+    res.json({ success: true, message: 'Fatura baixada manualmente com sucesso.' });
+  } catch (err: any) {
+    await client.query('ROLLBACK');
+    console.error('Manual settle club invoice error:', err);
+    res.status(500).json({ error: err.message || 'Erro ao dar baixa manual na fatura.' });
+  } finally {
+    client.release();
   }
 });
 

@@ -575,11 +575,8 @@ export default function MemberProfile({
   }, [fetchAthleteAmmoBalances]);
 
   const totalClubAmmo = useMemo(() => {
-    return athleteAmmoBalances.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
-  }, [athleteAmmoBalances]);
-
-  const hasNegativeClubAmmo = useMemo(() => {
-    return athleteAmmoBalances.some(b => (Number(b.balance) || 0) < 0);
+    const rawSum = athleteAmmoBalances.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
+    return Math.max(0, rawSum);
   }, [athleteAmmoBalances]);
 
   const [savedSection, setSavedSection] = useState<string | null>(null);
@@ -2700,24 +2697,13 @@ export default function MemberProfile({
                   </div>
 
                   {/* Saldo de Munições */}
-                  <div className={`flex justify-between items-center p-2.5 rounded-lg border transition ${
-                    totalClubAmmo < 0 || hasNegativeClubAmmo
-                      ? 'bg-red-50 border-red-200 text-red-900'
-                      : 'bg-slate-50 border-slate-100 text-slate-800'
-                  }`}>
-                    <span className={`font-sans text-[11px] ${totalClubAmmo < 0 || hasNegativeClubAmmo ? 'text-red-700 font-semibold' : 'text-slate-450'}`}>
+                  <div className="flex justify-between items-center bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-slate-800">
+                    <span className="text-slate-450 font-sans text-[11px]">
                       Saldo de Munições
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`font-bold font-mono ${totalClubAmmo < 0 || hasNegativeClubAmmo ? 'text-red-700' : 'text-slate-800'}`}>
-                        {totalClubAmmo} un
-                      </span>
-                      {hasNegativeClubAmmo && (
-                        <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-red-600 text-white">
-                          Negativo
-                        </span>
-                      )}
-                    </div>
+                    <span className="font-bold font-mono text-slate-800">
+                      {Math.max(0, totalClubAmmo)} un
+                    </span>
                   </div>
 
                   {/* Guia de Trânsito do Atleta */}
@@ -4335,32 +4321,24 @@ export default function MemberProfile({
               </div>
 
               {/* Saldo de Munições Alocadas pelo Clube */}
-              {athleteAmmoBalances.length > 0 && (
-                <div className={`p-4 rounded-2xl space-y-2 border ${
-                  hasNegativeClubAmmo
-                    ? 'bg-red-50/70 border-red-200'
-                    : 'bg-blue-50/70 border-blue-200'
-                }`}>
+              {totalClubAmmo > 0 && (
+                <div className="p-4 rounded-2xl space-y-2 border bg-blue-50/70 border-blue-200">
                   <div className="flex items-center gap-2">
-                    <Disc className={`w-4 h-4 ${hasNegativeClubAmmo ? 'text-red-600' : 'text-blue-600'}`} />
-                    <h5 className={`font-bold text-xs uppercase tracking-wider ${hasNegativeClubAmmo ? 'text-red-950' : 'text-blue-950'}`}>
+                    <Disc className="w-4 h-4 text-blue-600" />
+                    <h5 className="font-bold text-xs uppercase tracking-wider text-blue-950">
                       Saldo de Munições do Clube
                     </h5>
                   </div>
-                  <p className={`text-[11px] ${hasNegativeClubAmmo ? 'text-red-700' : 'text-blue-700'}`}>
-                    Ao registrar um treino ou competição utilizando munição do clube, a quantidade de tiros é abatida automaticamente do seu saldo individual. Caso não haja munição atribuída ou saldo suficiente, o saldo fica contabilizado no negativo até nova atribuição pelo clube.
+                  <p className="text-[11px] text-blue-700">
+                    Munições alocadas pelo clube podem ser utilizadas em qualquer calibre. Ao registrar um treino ou competição utilizando munição do clube, a quantidade de tiros é abatida automaticamente do seu saldo.
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1">
-                    {athleteAmmoBalances.map(b => (
+                    {athleteAmmoBalances.filter(b => (Number(b.balance) || 0) > 0).map(b => (
                       <span
                         key={b.id}
-                        className={`px-3 py-1 rounded-xl text-xs font-mono font-bold shadow-2xs border ${
-                          b.balance < 0
-                            ? 'bg-red-100 text-red-800 border-red-300'
-                            : 'bg-white text-blue-900 border-blue-200'
-                        }`}
+                        className="px-3 py-1 rounded-xl text-xs font-mono font-bold shadow-2xs border bg-white text-blue-900 border-blue-200"
                       >
-                        {b.caliber}: {b.balance} un{b.balance < 0 ? ' (Negativo)' : ''}
+                        {b.clubName ? `${b.clubName}: ` : ''}{Math.max(0, b.balance)} un (qualquer calibre)
                       </span>
                     ))}
                   </div>
@@ -4634,30 +4612,13 @@ export default function MemberProfile({
                       </div>
 
                       {Number(trainingForm.clubAmmoShots) > 0 && (() => {
-                        const activeCaliber = (trainingForm.weaponCaliber || trainingForm.selectedWeapon?.caliber || '').trim();
-                        const currentBalEntry = activeCaliber
-                          ? athleteAmmoBalances.find(b => b.caliber.trim().toLowerCase() === activeCaliber.toLowerCase())
-                          : undefined;
-                        const currentBal = currentBalEntry ? currentBalEntry.balance : 0;
-                        const projectedBal = currentBal - (Number(trainingForm.clubAmmoShots) || 0);
-                        const willBeNegative = projectedBal < 0;
+                        const currentBal = Math.max(0, totalClubAmmo);
+                        const projectedBal = Math.max(0, currentBal - (Number(trainingForm.clubAmmoShots) || 0));
 
                         return (
-                        <div className={`pt-2 border-t space-y-2 ${willBeNegative ? 'border-red-200' : 'border-slate-200/80'}`}>
-                          <p className={`text-[10.5px] font-medium p-2.5 rounded-xl border ${
-                            willBeNegative
-                              ? 'bg-red-50 text-red-700 border-red-200'
-                              : 'bg-blue-50 text-blue-800 border-blue-200'
-                          }`}>
-                            {willBeNegative ? '⚠️ ' : 'ℹ️ '}
-                            {activeCaliber ? (
-                              <>
-                                Saldo atual ({activeCaliber}): <strong className="font-mono">{currentBal} un</strong> → ficará <strong className="font-mono">{projectedBal} un</strong>
-                                {willBeNegative && ' (contabilizado no negativo até atribuição pelo clube)'}.
-                              </>
-                            ) : (
-                              'Os tiros com munição do clube serão abatidos do seu saldo (ficando negativo caso não haja munição atribuída).'
-                            )}
+                        <div className="pt-2 border-t border-slate-200/80 space-y-2">
+                          <p className="text-[10.5px] font-medium p-2.5 rounded-xl border bg-blue-50 text-blue-800 border-blue-200">
+                            ℹ️ Saldo atual de munições do clube: <strong className="font-mono">{currentBal} un</strong> → ficará <strong className="font-mono">{projectedBal} un</strong> (uso livre em qualquer calibre).
                           </p>
                           <div className="space-y-1">
                             <label className="text-[10px] font-bold text-slate-600 uppercase block">Tipo de Munição do Clube Utilizada</label>

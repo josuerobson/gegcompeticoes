@@ -2,11 +2,17 @@ import React, { useState, useMemo } from 'react';
 import {
   DollarSign, CreditCard, Calendar, ChevronLeft, ChevronRight,
   Filter, Search, FileText, Download, X, CheckCircle, Clock,
-  AlertTriangle, RotateCcw, Building2, CheckSquare, Square
+  AlertTriangle, RotateCcw, Building2, CheckSquare, Square, Banknote
 } from 'lucide-react';
 import { Championship, Club, Stage, User } from '../types';
 import { normalizeSearchText } from '../utils/textSearch';
 import { downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
+import {
+  ManualRegistrationsSettlementModal,
+  ManualInvoiceSettlementModal,
+  ManualPendingItem,
+  formatManualPaymentMethod,
+} from './ManualPaymentSettlementModal';
 
 export interface UnbilledRegistration {
   id: string;
@@ -41,10 +47,13 @@ export interface FranchiseInvoiceHistoryItem {
   creditorClubName: string;
   totalAmount: number;
   status: string;
+  paymentGateway?: string;
   pixCopiaECola?: string;
   txId?: string;
   createdAt: string;
   approvedAt?: string;
+  manualPaymentMethod?: string;
+  manualPaymentNote?: string;
 }
 
 interface FranchiseFinancialReportProps {
@@ -113,6 +122,38 @@ export default function FranchiseFinancialReport({
 
   // Generating PDF state
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
+
+  // Baixa manual states
+  const [manualRegsModal, setManualRegsModal] = useState<{
+    title: string;
+    subtitle: string;
+    items: ManualPendingItem[];
+  } | null>(null);
+  const [manualInvoiceModal, setManualInvoiceModal] = useState<FranchiseInvoiceHistoryItem | null>(null);
+  const [localSuccessMsg, setLocalSuccessMsg] = useState('');
+
+  const openManualSettleForRegs = (clubId: string, clubName: string, regs: UnbilledRegistration[], subtitle: string) => {
+    const mapped: ManualPendingItem[] = regs.map(r => ({
+      id: r.id,
+      source: r.source,
+      athleteName: r.athleteName || 'Atleta',
+      clubId,
+      clubName,
+      championshipId: r.championshipId || '',
+      championshipTitle: r.championshipTitle || 'Campeonato',
+      stageLabel: r.stageTitle ? (r.stageNum ? `Etapa ${r.stageNum} - ${r.stageTitle}` : r.stageTitle) : undefined,
+      modalityName: r.modalityName,
+      date: (r.registeredAt || '').slice(0, 10),
+      origin: 'clube',
+      netAmount: Number(r.clubOwedAmount) || 0,
+      grossAmount: Number(r.valorPago) || 0,
+    }));
+    setManualRegsModal({
+      title: `Baixa Manual — ${clubName}`,
+      subtitle,
+      items: mapped,
+    });
+  };
 
   // Calculate days difference
   const getDaysSince = (dateStr: string) => {
@@ -743,10 +784,17 @@ export default function FranchiseFinancialReport({
         </div>
       </div>
 
-      {billingSuccessMsg && (
-        <div className="bg-emerald-50 text-emerald-800 p-3 rounded-xl flex items-center gap-2 text-xs font-semibold border border-emerald-200">
-          <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
-          <span>{billingSuccessMsg}</span>
+      {(billingSuccessMsg || localSuccessMsg) && (
+        <div className="bg-emerald-50 text-emerald-800 p-3 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold border border-emerald-200">
+          <div className="flex items-center gap-2">
+            <CheckCircle className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span>{localSuccessMsg || billingSuccessMsg}</span>
+          </div>
+          {localSuccessMsg && (
+            <button type="button" onClick={() => setLocalSuccessMsg('')} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          )}
         </div>
       )}
 
@@ -1259,18 +1307,34 @@ export default function FranchiseFinancialReport({
                         </button>
                       </td>
 
-                      {/* Ação: Botão Baixar Relatório (removeu Whatsapp e Copiar mensagem) */}
+                      {/* Ação: Dar Baixa Manual + Baixar Relatório */}
                       <td className="py-3 px-3 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleDownloadClubSummaryPdf(entry)}
-                          disabled={isGeneratingPdf}
-                          className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition cursor-pointer shadow-2xs"
-                          title={`Baixar relatório completo em PDF de ${entry.clubName}`}
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          Baixar relatório
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openManualSettleForRegs(
+                              entry.clubId,
+                              entry.clubName,
+                              entry.filteredRegistrations,
+                              `${entry.filteredCount} inscrição(ões) não faturadas (${fmtDateBr(startDate)} a ${fmtDateBr(endDate)})`
+                            )}
+                            className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white border border-emerald-200 font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition cursor-pointer shadow-2xs"
+                            title={`Dar baixa manual nos pagamentos de ${entry.clubName}`}
+                          >
+                            <Banknote className="w-3.5 h-3.5" />
+                            Dar Baixa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadClubSummaryPdf(entry)}
+                            disabled={isGeneratingPdf}
+                            className="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 hover:bg-blue-600 hover:text-white font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition cursor-pointer shadow-2xs"
+                            title={`Baixar relatório completo em PDF de ${entry.clubName}`}
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            Relatório
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1296,6 +1360,7 @@ export default function FranchiseFinancialReport({
                     <th className="py-2.5 px-3">Filiado</th>
                     <th className="py-2.5 px-3 text-right">Valor</th>
                     <th className="py-2.5 px-3 text-center">Status</th>
+                    <th className="py-2.5 px-3 text-center">Ação</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1306,10 +1371,35 @@ export default function FranchiseFinancialReport({
                       <td className="py-3 px-3 text-right font-mono font-bold text-slate-900">{fmtBrl(inv.totalAmount)}</td>
                       <td className="py-3 px-3 text-center">
                         <span className={`text-[9px] font-bold px-2 py-0.5 rounded uppercase ${
-                          inv.status === 'approved' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                          inv.status === 'approved'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : inv.status === 'cancelled'
+                              ? 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-800'
                         }`}>
-                          {inv.status === 'approved' ? 'Paga' : 'Pendente'}
+                          {inv.status === 'approved' ? 'Paga' : inv.status === 'cancelled' ? 'Cancelada' : 'Pendente'}
                         </span>
+                        {inv.manualPaymentMethod && (
+                          <span
+                            title={inv.manualPaymentNote || 'Baixa manual registrada'}
+                            className="block mt-1 text-[9px] font-semibold text-emerald-700"
+                          >
+                            Manual • {formatManualPaymentMethod(inv.manualPaymentMethod)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center whitespace-nowrap">
+                        {inv.status === 'pending' ? (
+                          <button
+                            type="button"
+                            onClick={() => setManualInvoiceModal(inv)}
+                            className="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 font-bold text-[10px] px-2.5 py-1.5 rounded-lg transition cursor-pointer"
+                          >
+                            <Banknote className="w-3.5 h-3.5" /> Dar Baixa Manual
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-300">—</span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1343,6 +1433,20 @@ export default function FranchiseFinancialReport({
               </div>
 
               <div className="flex items-center gap-2">
+                {detailModal.registrations.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dm = detailModal;
+                      setDetailModal(null);
+                      openManualSettleForRegs(dm.clubId, dm.clubName, dm.registrations, dm.filterLabel);
+                    }}
+                    className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3 py-1.5 rounded-xl transition cursor-pointer shadow-xs"
+                  >
+                    <Banknote className="w-3.5 h-3.5" />
+                    Dar Baixa Manual
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleDownloadDetailPdf}
@@ -1430,6 +1534,36 @@ export default function FranchiseFinancialReport({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Baixa Manual de Inscrições (Saldo Não Faturado) */}
+      {manualRegsModal && (
+        <ManualRegistrationsSettlementModal
+          currentUser={currentUser}
+          items={manualRegsModal.items}
+          title={manualRegsModal.title}
+          subtitle={manualRegsModal.subtitle}
+          onClose={() => setManualRegsModal(null)}
+          onSuccess={async (msg) => {
+            setManualRegsModal(null);
+            setLocalSuccessMsg(msg);
+            if (onRefresh) await onRefresh();
+          }}
+        />
+      )}
+
+      {/* Baixa Manual de Fatura Emitida Pendente */}
+      {manualInvoiceModal && (
+        <ManualInvoiceSettlementModal
+          currentUser={currentUser}
+          invoice={manualInvoiceModal}
+          onClose={() => setManualInvoiceModal(null)}
+          onSuccess={async (msg) => {
+            setManualInvoiceModal(null);
+            setLocalSuccessMsg(msg);
+            if (onRefresh) await onRefresh();
+          }}
+        />
       )}
     </div>
   );

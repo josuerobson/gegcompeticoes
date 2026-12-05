@@ -1,12 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Trophy, Users, X } from 'lucide-react';
-import { Registration, Championship, Club, User, AnnuityPlan, AnnuityPayment } from '../types';
+import { Banknote, CheckCircle2, Download, Trophy, Users, X } from 'lucide-react';
+import { Registration, Championship, Club, User, AnnuityPlan, AnnuityPayment, Stage, Modality } from '../types';
 import { normalizeSearchText } from '../utils/textSearch';
 import {
   Bucket, PeriodPreset, PERIOD_LABELS, ANNUITY_STATUS_LABELS, AnnuityStatus,
   addToBucket, annuityPriceFor, annuityStatus, brl, csvNum, downloadCsv, effectiveDate,
-  emptyBucket, franchiseChampionshipIds, inRange, isPaid, isViaClub, netValue, parseExpiry, periodRange,
+  emptyBucket, franchiseChampionshipIds, inRange, isPaid, isViaClub, netValue, grossValue, parseExpiry, periodRange,
 } from '../utils/financeReports';
+import {
+  ManualRegistrationsSettlementModal,
+  ManualPendingItem,
+  formatManualPaymentMethod,
+} from './ManualPaymentSettlementModal';
 
 export const th = 'py-2.5 px-3 text-[10px] font-mono uppercase text-slate-400';
 export const td = 'py-2.5 px-3';
@@ -47,15 +52,37 @@ interface RevenueReportProps {
   registrations: Registration[];
   championships: Championship[];
   clubs: Club[];
+  users?: User[];
+  stages?: Stage[];
+  modalities?: Modality[];
+  currentUser?: User | null;
   franchiseClubId?: string | null;
   annuityPayments?: AnnuityPayment[];
+  onManualSettleComplete?: () => Promise<void> | void;
 }
 
-export function RevenueReport({ registrations, championships, clubs, franchiseClubId, annuityPayments = [] }: RevenueReportProps) {
+export function RevenueReport({
+  registrations,
+  championships,
+  clubs,
+  users = [],
+  stages = [],
+  modalities = [],
+  currentUser = null,
+  franchiseClubId,
+  annuityPayments = [],
+  onManualSettleComplete,
+}: RevenueReportProps) {
   const [preset, setPreset] = useState<PeriodPreset>('ano');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [drillChampId, setDrillChampId] = useState<string | null>(null);
+  const [manualModal, setManualModal] = useState<{
+    title: string;
+    subtitle: string;
+    items: ManualPendingItem[];
+  } | null>(null);
+  const [settleSuccessMsg, setSettleSuccessMsg] = useState('');
 
   const { from, to } = periodRange(preset, customFrom, customTo);
 
@@ -133,6 +160,63 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
   const periodLabel = preset === 'tudo' ? 'todo o período' : `${from || '…'} a ${to || '…'}`;
   const drillChamp = drillChampId ? champRows.find(c => c.id === drillChampId) : null;
 
+  const openManualSettle = (opts?: {
+    championshipId?: string;
+    clubId?: string;
+    allPeriods?: boolean;
+    title?: string;
+    subtitle?: string;
+  }) => {
+    const champIds = franchiseChampionshipIds(championships, franchiseClubId);
+    const champTitleMap = new Map(championships.map(c => [c.id, c.title]));
+    const clubNameMap = new Map(clubs.map(c => [c.id, c.name]));
+    const userMap = new Map(users.map(u => [u.id, u]));
+    const stageMap = new Map(stages.map(s => [s.id, s]));
+    const modMap = new Map(modalities.map(m => [m.id, m.name]));
+
+    const pendingItems: ManualPendingItem[] = [];
+    for (const r of registrations) {
+      if (!champIds.has(r.championshipId) || isPaid(r)) continue;
+      if (opts?.championshipId && r.championshipId !== opts.championshipId) continue;
+      const rClubKey = r.clubId || '__sem_clube__';
+      if (opts?.clubId && rClubKey !== opts.clubId) continue;
+      const d = effectiveDate(r);
+      if (!opts?.allPeriods && !inRange(d, from, to)) continue;
+
+      const u = userMap.get(r.userId);
+      const st = stageMap.get(r.stageId);
+      const stageLabel = st
+        ? (st.stageNum ? `Etapa ${st.stageNum} - ${st.title}` : st.title)
+        : undefined;
+
+      pendingItems.push({
+        id: r.id,
+        source: 'championship',
+        athleteName: u?.fullName || r.userId,
+        athleteCpf: u?.cpf,
+        clubId: rClubKey,
+        clubName: r.clubId ? (clubNameMap.get(r.clubId) || r.clubId) : 'Sem clube',
+        championshipId: r.championshipId,
+        championshipTitle: champTitleMap.get(r.championshipId) || r.championshipId,
+        stageLabel,
+        modalityName: modMap.get(r.modalityId),
+        date: d,
+        origin: isViaClub(r) ? 'clube' : 'direta',
+        netAmount: netValue(r),
+        grossAmount: grossValue(r),
+        clubInvoiceId: r.clubInvoiceId,
+      });
+    }
+
+    pendingItems.sort((a, b) => b.date.localeCompare(a.date) || a.athleteName.localeCompare(b.athleteName, 'pt-BR'));
+
+    setManualModal({
+      title: opts?.title || 'Baixa Manual de Pagamentos',
+      subtitle: opts?.subtitle || `Período: ${opts?.allPeriods ? 'todos os períodos' : periodLabel}`,
+      items: pendingItems,
+    });
+  };
+
   const exportChamps = () => downloadCsv(
     `receita-por-campeonato-${from || 'inicio'}_${to || 'hoje'}.csv`,
     ['Campeonato', 'Inscrições pagas', 'Reinscrições', 'Recebido (líquido)', 'Pendentes', 'A receber (líquido)', 'Ticket médio'],
@@ -146,6 +230,18 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
 
   return (
     <div className="space-y-6">
+      {settleSuccessMsg && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3.5 rounded-2xl text-xs font-semibold flex items-center justify-between gap-2 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{settleSuccessMsg}</span>
+          </div>
+          <button type="button" onClick={() => setSettleSuccessMsg('')} className="text-emerald-600 hover:text-emerald-900 cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Período */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 pb-3 border-b border-slate-100">
@@ -154,6 +250,22 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
             <p className="text-xs text-slate-400">Valores líquidos para a franquia: inscrições de clube filiado já com o Percentual Clube descontado. Período por data de pagamento (em aberto: data da inscrição).</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {(total.pendingCount > 0 || openAll > 0) && (
+              <button
+                type="button"
+                onClick={() => openManualSettle({
+                  allPeriods: total.pendingCount === 0,
+                  title: 'Baixa Manual de Pagamentos',
+                  subtitle: total.pendingCount > 0
+                    ? `Inscrições pendentes no período (${periodLabel})`
+                    : 'Todas as inscrições pendentes em aberto',
+                })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition shadow-xs cursor-pointer"
+              >
+                <Banknote className="w-3.5 h-3.5" />
+                Baixa Manual {total.pendingCount > 0 ? `(${total.pendingCount})` : ''}
+              </button>
+            )}
             {(Object.keys(PERIOD_LABELS) as PeriodPreset[]).map(p => (
               <button
                 key={p}
@@ -179,13 +291,46 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <Card tone="emerald" label="Recebido no período" value={brl(total.received)} sub={`${total.paidCount} inscrições pagas`} />
-          <Card tone="amber" label="Em aberto no período" value={brl(total.open)} sub={`${total.pendingCount} pendentes`} />
+          <div className="bg-amber-50/70 border border-amber-200/80 text-amber-950 rounded-2xl p-4 space-y-1 flex flex-col justify-between">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider opacity-70">Em aberto no período</p>
+              <p className="text-base sm:text-lg font-display font-bold font-mono whitespace-nowrap">{brl(total.open)}</p>
+              <p className="text-[10px] opacity-70">{total.pendingCount} pendentes</p>
+            </div>
+            {total.pendingCount > 0 && (
+              <button
+                type="button"
+                onClick={() => openManualSettle({
+                  title: 'Baixa Manual — Em Aberto no Período',
+                  subtitle: `${total.pendingCount} inscrição(ões) pendentes (${periodLabel})`,
+                })}
+                className="mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-700 hover:text-emerald-900 underline cursor-pointer self-start"
+              >
+                <Banknote className="w-3 h-3" /> Dar baixa manual →
+              </button>
+            )}
+          </div>
           <Card tone="blue" label="Reinscrições pagas" value={String(total.reinscCount)} sub={periodLabel} />
           <Card tone="slate" label="Ticket médio" value={brl(ticket)} sub="recebido ÷ inscrições pagas" />
         </div>
-        <p className="text-[11px] text-slate-500">
-          Em aberto total (todos os períodos): <strong className="font-mono text-amber-700">{brl(openAll)}</strong>. Inscrições importadas do sistema legado entram pelo valor cheio e pela data de pagamento do sistema antigo.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <p>
+            Em aberto total (todos os períodos): <strong className="font-mono text-amber-700">{brl(openAll)}</strong>. Inscrições importadas do sistema legado entram pelo valor cheio e pela data de pagamento do sistema antigo.
+          </p>
+          {openAll > 0 && (
+            <button
+              type="button"
+              onClick={() => openManualSettle({
+                allPeriods: true,
+                title: 'Baixa Manual — Todas as Pendências em Aberto',
+                subtitle: 'Todas as inscrições pendentes de todos os períodos',
+              })}
+              className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 hover:underline cursor-pointer shrink-0"
+            >
+              Ver todas em aberto para baixa →
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Origem */}
@@ -300,21 +445,39 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
                 <th className={`${th} text-right`}>Recebido (líq.)</th>
                 <th className={`${th} text-right`}>A receber (líq.)</th>
                 <th className={`${th} text-right`}>% do total</th>
+                <th className={`${th} text-center`}>Ação</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-mono">
               {clubRows.length === 0 ? (
-                <tr><td colSpan={8} className="py-4 px-3 text-center text-slate-400 font-sans">Nenhuma inscrição no período.</td></tr>
+                <tr><td colSpan={9} className="py-4 px-3 text-center text-slate-400 font-sans">Nenhuma inscrição no período.</td></tr>
               ) : clubRows.map(c => (
                 <tr key={c.id} className="hover:bg-slate-50/80">
                   <td className={`${td} font-sans font-bold text-slate-800`}>{c.name}</td>
                   <td className={`${td} text-center text-emerald-700 font-bold`}>{c.paidCount}</td>
-                  <td className={`${td} text-center text-amber-700`}>{c.pendingCount}</td>
+                  <td className={`${td} text-center text-amber-700 font-bold`}>{c.pendingCount}</td>
                   <td className={`${td} text-right`}>{brl(c.gross)}</td>
                   <td className={`${td} text-right text-slate-500`}>{brl(c.retained)}</td>
                   <td className={`${td} text-right font-bold text-slate-900`}>{brl(c.received)}</td>
                   <td className={`${td} text-right text-amber-700`}>{brl(c.open)}</td>
                   <td className={`${td} text-right text-slate-500`}>{total.received > 0 ? `${((c.received / total.received) * 100).toFixed(1)}%` : '—'}</td>
+                  <td className={`${td} text-center font-sans whitespace-nowrap`}>
+                    {c.pendingCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openManualSettle({
+                          clubId: c.id,
+                          title: `Baixa Manual — ${c.name}`,
+                          subtitle: `${c.pendingCount} inscrição(ões) pendentes no período (${periodLabel})`,
+                        })}
+                        className="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 font-bold text-[10px] px-2.5 py-1 rounded-lg transition cursor-pointer"
+                      >
+                        <Banknote className="w-3 h-3" /> Dar Baixa
+                      </button>
+                    ) : (
+                      <span className="text-[10px] text-slate-300">—</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -340,13 +503,28 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
 
       {drillChamp && (
         <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setDrillChampId(null)}>
-          <div className="bg-white max-w-3xl w-full rounded-2xl overflow-hidden max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
-            <div className="p-4 bg-blue-700 text-white flex justify-between items-center">
+          <div className="bg-white max-w-4xl w-full rounded-2xl overflow-hidden max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="p-4 bg-blue-700 text-white flex justify-between items-center gap-3">
               <div>
                 <span className="font-display font-semibold text-sm block">Abertura por clube</span>
                 <span className="text-[11px] text-white/80">{drillChamp.title} — {periodLabel}</span>
               </div>
-              <button onClick={() => setDrillChampId(null)} className="text-white/70 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
+              <div className="flex items-center gap-2">
+                {drillChamp.pendingCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => openManualSettle({
+                      championshipId: drillChamp.id,
+                      title: `Baixa Manual — ${drillChamp.title}`,
+                      subtitle: `${drillChamp.pendingCount} inscrição(ões) pendentes neste campeonato (${periodLabel})`,
+                    })}
+                    className="inline-flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg transition cursor-pointer"
+                  >
+                    <Banknote className="w-3.5 h-3.5" /> Baixar Pendentes
+                  </button>
+                )}
+                <button onClick={() => setDrillChampId(null)} className="text-white/70 hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
+              </div>
             </div>
             <div className="p-5 overflow-auto text-xs">
               <table className="w-full text-left">
@@ -359,18 +537,37 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
                     <th className={`${th} text-right`}>Retido</th>
                     <th className={`${th} text-right`}>Recebido (líq.)</th>
                     <th className={`${th} text-right`}>A receber (líq.)</th>
+                    <th className={`${th} text-center`}>Ação</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 font-mono">
                   {data.drillRows(drillChamp.id).map(c => (
-                    <tr key={c.id}>
+                    <tr key={c.id} className="hover:bg-slate-50/70">
                       <td className={`${td} font-sans font-bold text-slate-800`}>{c.name}</td>
                       <td className={`${td} text-center text-emerald-700 font-bold`}>{c.paidCount}</td>
-                      <td className={`${td} text-center text-amber-700`}>{c.pendingCount}</td>
+                      <td className={`${td} text-center text-amber-700 font-bold`}>{c.pendingCount}</td>
                       <td className={`${td} text-right`}>{brl(c.gross)}</td>
                       <td className={`${td} text-right text-slate-500`}>{brl(c.retained)}</td>
                       <td className={`${td} text-right font-bold text-slate-900`}>{brl(c.received)}</td>
                       <td className={`${td} text-right text-amber-700`}>{brl(c.open)}</td>
+                      <td className={`${td} text-center font-sans whitespace-nowrap`}>
+                        {c.pendingCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openManualSettle({
+                              championshipId: drillChamp.id,
+                              clubId: c.id,
+                              title: `Baixa Manual — ${c.name}`,
+                              subtitle: `${drillChamp.title} • ${c.pendingCount} pendente(s)`,
+                            })}
+                            className="inline-flex items-center gap-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white border border-emerald-200 font-bold text-[10px] px-2.5 py-1 rounded-lg transition cursor-pointer"
+                          >
+                            <Banknote className="w-3 h-3" /> Dar Baixa
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-300">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -378,6 +575,21 @@ export function RevenueReport({ registrations, championships, clubs, franchiseCl
             </div>
           </div>
         </div>
+      )}
+
+      {manualModal && (
+        <ManualRegistrationsSettlementModal
+          currentUser={currentUser}
+          items={manualModal.items}
+          title={manualModal.title}
+          subtitle={manualModal.subtitle}
+          onClose={() => setManualModal(null)}
+          onSuccess={async (msg) => {
+            setManualModal(null);
+            setSettleSuccessMsg(msg);
+            if (onManualSettleComplete) await onManualSettleComplete();
+          }}
+        />
       )}
     </div>
   );
@@ -568,7 +780,7 @@ export function ReceiptsStatement({ registrations, championships, clubs, users, 
     const champTitle = new Map(championships.map(c => [c.id, c.title]));
     const clubName = new Map(clubs.map(c => [c.id, c.name]));
     const userName = new Map(users.map(u => [u.id, u.fullName]));
-    const out: Array<{ key: string; date: string; origin: ReceiptOrigin; description: string; subject: string; clubId: string; clubLabel: string; value: number }> = [];
+    const out: Array<{ key: string; date: string; origin: ReceiptOrigin; description: string; subject: string; clubId: string; clubLabel: string; value: number; manualMethod?: string; manualNote?: string }> = [];
 
     for (const r of registrations) {
       if (!champIds.has(r.championshipId) || !isPaid(r)) continue;
@@ -581,6 +793,8 @@ export function ReceiptsStatement({ registrations, championships, clubs, users, 
         clubId: r.clubId || '',
         clubLabel: r.clubId ? clubName.get(r.clubId) || r.clubId : 'Sem clube',
         value: netValue(r),
+        manualMethod: r.manualPaymentMethod,
+        manualNote: r.manualPaymentNote,
       });
     }
     for (const p of annuityPayments) {
@@ -676,7 +890,17 @@ export function ReceiptsStatement({ registrations, championships, clubs, users, 
             {filtered.slice(0, limit).map(r => (
               <tr key={r.key} className="hover:bg-slate-50/30 transition">
                 <td className={`${td} font-mono text-slate-500`}>{r.date ? r.date.split('-').reverse().join('/') : '—'}</td>
-                <td className={td}>{ORIGIN_LABELS[r.origin]}</td>
+                <td className={td}>
+                  <div>{ORIGIN_LABELS[r.origin]}</div>
+                  {r.manualMethod && (
+                    <span
+                      title={r.manualNote || 'Baixa manual registrada pela diretoria'}
+                      className="inline-block mt-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    >
+                      Manual • {formatManualPaymentMethod(r.manualMethod)}
+                    </span>
+                  )}
+                </td>
                 <td className={`${td} text-slate-500`}>{r.description}</td>
                 <td className={`${td} font-semibold text-slate-800`}>{r.subject}</td>
                 <td className={`${td} text-slate-500`}>{r.clubLabel}</td>

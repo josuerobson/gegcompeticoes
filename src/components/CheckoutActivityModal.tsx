@@ -997,7 +997,7 @@ export default function CheckoutActivityModal({
               {Number(trainingForm.clubAmmoShots) > 0 && (
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-1.5">
                   <p className="text-[10.5px] text-amber-800 font-medium">
-                    ⚠️ Os tiros com munição do clube serão abatidos automaticamente do saldo do atleta (caso não haja munição atribuída, o saldo ficará contabilizado no negativo).
+                    ℹ️ Os tiros com munição do clube serão abatidos automaticamente do saldo disponível do atleta (mínimo 0, uso livre em qualquer calibre).
                   </p>
                   <div className="flex gap-4 items-center pt-1 border-t border-amber-200/70">
                     <label className="flex items-center gap-1.5 text-[11px] text-amber-900 font-semibold cursor-pointer">

@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(ammo): contabilizar saldo negativo de munições do atleta quando consumir sem atribuição` |
-| Data/hora | 2026-12-02T21:15:00-03:00 |
+| Mensagem | `feat(ammo,finance): munições por clube livre de calibre sem saldo negativo e baixa manual no financeiro master` |
+| Data/hora | 2026-12-05T11:00:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -58,7 +58,25 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 
 ## Decisions made this session, and why
 
-- **Controle de Munições do Atleta com Saldo Negativo (`server.ts`, `src/types.ts`, `AdminPanel.tsx`, `MemberProfile.tsx`, `CheckoutActivityModal.tsx`)**:
+- **Munições em Gerenciamento Clube (Multi-clube), Atribuição Livre de Calibre, Saldo Mínimo 0 e Baixa Manual no Financeiro Master (`src/db.ts`, `server.ts`, `src/types.ts`, `AdminPanel.tsx`, `MemberProfile.tsx`, `CheckoutActivityModal.tsx`, `ManualPaymentSettlementModal.tsx`, `FranchiseReports.tsx`, `FranchiseFinancialReport.tsx`)**:
+  - **Solicitações do Usuário (4 itens)**:
+    1. Mover o menu `Munições` de `Gerenciamento Plataforma > ADM` para `Gerenciamento Clube` para que cada clube gerencie suas munições e seus atletas de forma totalmente independente.
+    2. Alterar a atribuição de munições ao atleta para ser **independente de calibre** (gestor aloca ex: `100` munições e o atleta usa com o calibre que desejar), abatendo o estoque por calibre do clube conforme o consumo real em treinos/competições + exibindo resumo consolidado do total alocado.
+    3. Desativar totalmente o saldo negativo de munições (voltar como era: saldo nunca fica abaixo de `0` no banco nem no perfil; se alocar 100, o atleta fica com 100).
+    4. Criar opção intuitiva de **Baixa Manual de Pagamentos** no financeiro do clube master para baixar pagamentos recebidos por outros meios fora do sistema (PIX externo, dinheiro, maquininha, transferência, etc.).
+  - **Solução Implementada**:
+    1. **Munições Multi-Clube, Livre de Calibre e Piso 0**:
+       - Criada tabela aditiva `ammo_athlete_club_balances (UNIQUE (user_id, club_id))` e colunas aditivas `ammo_athlete_allocations.quantity`, `trainings.ammo_deducted` e `registrations.ammo_deducted`, com migração idempotente única (guardada pela chave `ammo_unified_club_balances_v1` em `settings`) consolidando saldos positivos legados e zerando saldos negativos antigos.
+       - Adicionado `resolveAmmoClubScope` e verificação estrita de `club_id` em todos os endpoints `/api/ammo/*` e validação de pertencimento do atleta em `POST /api/ammo/allocations` e `GET /api/members/search?clubId=`.
+       - Substituídos débitos negativos por `creditAthleteClubAmmo`, `debitAthleteClubAmmo` (com piso `0` e retorno do valor real descontado gravado em `ammo_deducted`) e `clampAdjustAthleteClubAmmo`.
+       - Movido o menu `Munições` para `Gerenciamento Clube` (`AdminPanel.tsx`), com seletor de clube para `master_admin` e escopo fixo para `club_admin`. Em `Estoque / Recarga`, adicionados 4 cards consolidados e coluna `Consumo Clube` calculada sobre disparos reais de munição do clube em treinos e competições por calibre. Em `Atribuir Munições ao atleta`, removido o seletor de calibre e os alertas de saldo negativo, substituídos por input único de quantidade com atalhos rápidos (`50/100/200/500`). Atualizados `MemberProfile.tsx`, `CheckoutActivityModal.tsx`, `TreinamentosCompeticoesAdminPanel` e `CadastrarResultadosPanel` para exibir sempre `Math.max(0, totalClubAmmo)` sem negativo.
+    2. **Baixa Manual de Pagamentos no Financeiro Master**:
+       - Relaxadas constraints `registrations_payment_method_check` (`'cash'`, `'manual'`, `'other'`) e `club_invoices_status_check` (`'cancelled'`), e adicionadas colunas aditivas de auditoria (`manual_payment_method`, `manual_payment_note`, `manual_paid_by_user_id`) em `registrations`, `idsc_registrations` e `club_invoices`.
+       - Criados `POST /api/finance/registrations/manual-settle` (baixa em lote ou individual de inscrições diretas ou via clube filiado, criando automaticamente fatura manual `approved` em `club_invoices` para inscrições não faturadas de filiados e quitando faturas pendentes quando zeradas) e `POST /api/club-invoices/:id/manual-settle` (baixa manual de fatura emitida pendente com cascata nas inscrições), além de adicionar `AND payment_status != 'approved'` em `unbilled-summary` e `club-invoices/generate` para blindar contra cobrança dupla.
+       - Criado `src/components/ManualPaymentSettlementModal.tsx` e integrado em `FranchiseReports.tsx` (`Relatório Financeiro`: botão no topo, atalho no card "Em aberto no período", coluna Ação "Dar Baixa" em **"Abertura por clube"** e em **"Receita por Clube"**, e selo `Manual` no **Extrato de Recebimentos**) e `FranchiseFinancialReport.tsx` (`Financeiro da Franquia`: botão "Dar Baixa" em cada clube não faturado, dentro do modal de detalhamento, e "Dar Baixa Manual" em faturas pendentes no histórico).
+  - **O que NÃO fazer no futuro**: Nunca voltar a contabilizar ou exibir saldo negativo de munições do atleta (o piso é sempre `0`); nunca permitir que um clube edite/exclua registros de munições ou aloque munições para atletas de outro clube; nunca baixar inscrições pendentes de clube filiado sem sincronizar `club_invoices` (para não causar divergência entre `Relatório Financeiro`, `Financeiro da Franquia` e `Gerenciamento Clube > Financeiro`).
+
+- **Controle de Munições do Atleta com Saldo Negativo (SUBSTITUÍDO EM 2026-12-05 — ver decisão acima) (`server.ts`, `src/types.ts`, `AdminPanel.tsx`, `MemberProfile.tsx`, `CheckoutActivityModal.tsx`)**:
   - **Solicitação do Usuário**: Analisar a fundo o controle de munições do atleta e alterar para que, caso o atleta não tenha munição atribuída a ele (ou tenha saldo insuficiente) e mesmo assim consuma munição do clube, o saldo seja contabilizado no negativo.
   - **Diagnóstico Encontrado na Análise**:
     1. `POST /api/trainings` e `POST /api/championships/:id/scores` executavam `UPDATE ammo_athlete_balances SET balance = GREATEST(0, balance - $1)`: se o atleta não possuía registro prévio para `(user_id, caliber)`, o `UPDATE` afetava 0 linhas e ignorava o consumo; se possuía saldo menor que o consumo, travava em `0`.

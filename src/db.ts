@@ -761,12 +761,28 @@ export async function initDB() {
         CONSTRAINT ammo_athlete_balances_user_caliber_unique UNIQUE (user_id, caliber)
       );
 
-      -- Additive migrations for unit of measure and club ammo type (nova vs recarga)
+      -- Saldo unificado (independente de calibre) e isolado por clube para cada atleta.
+      -- O saldo nunca fica negativo (mínimo 0).
+      CREATE TABLE IF NOT EXISTS ammo_athlete_club_balances (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+        balance INT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT ammo_athlete_club_balances_user_club_unique UNIQUE (user_id, club_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_ammo_athlete_club_balances_user ON ammo_athlete_club_balances(user_id);
+      CREATE INDEX IF NOT EXISTS idx_ammo_athlete_club_balances_club ON ammo_athlete_club_balances(club_id);
+
+      -- Additive migrations for unit of measure, unified allocations, exact ammo deductions, and club ammo type (nova vs recarga)
       ALTER TABLE ammo_invoice_items ADD COLUMN IF NOT EXISTS unit_measure TEXT DEFAULT 'un';
+      ALTER TABLE ammo_athlete_allocations ADD COLUMN IF NOT EXISTS quantity INT NOT NULL DEFAULT 0;
       ALTER TABLE trainings ADD COLUMN IF NOT EXISTS club_ammo_type TEXT DEFAULT 'recarga';
+      ALTER TABLE trainings ADD COLUMN IF NOT EXISTS ammo_deducted INT NOT NULL DEFAULT 0;
       -- Treino oculto pelo gestor: some da habitualidade e dos relatórios do atleta, mas continua no histórico geral do admin.
       ALTER TABLE trainings ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT false;
       ALTER TABLE registrations ADD COLUMN IF NOT EXISTS club_ammo_type TEXT DEFAULT 'recarga';
+      ALTER TABLE registrations ADD COLUMN IF NOT EXISTS ammo_deducted INT NOT NULL DEFAULT 0;
       ALTER TABLE stage_scores ADD COLUMN IF NOT EXISTS club_ammo_type TEXT DEFAULT 'recarga';
 
       -- Annuity Plans (Planos de Anuidade) table
@@ -895,7 +911,7 @@ export async function initDB() {
     // saldo em conta) — o webhook grava o payment_type_id real devolvido
     // pelo Mercado Pago, então o valor final pode ser qualquer um desses.
     await client.query(`ALTER TABLE registrations DROP CONSTRAINT IF EXISTS registrations_payment_method_check`);
-    await client.query(`ALTER TABLE registrations ADD CONSTRAINT registrations_payment_method_check CHECK (payment_method IN ('pix', 'credit_card', 'debit_card', 'ticket', 'account_money', 'bank_transfer'))`);
+    await client.query(`ALTER TABLE registrations ADD CONSTRAINT registrations_payment_method_check CHECK (payment_method IN ('pix', 'credit_card', 'debit_card', 'ticket', 'account_money', 'bank_transfer', 'cash', 'manual', 'other'))`);
 
 
     // The legacy free-text `modality` column (unused by this app) may still exist with a
@@ -1670,16 +1686,72 @@ export async function initDB() {
     // clube organizador do campeonato/pista). club_invoice_id: NULL = ainda
     // não faturado; preenchido quando entra numa fatura gerada.
     await client.query(`
+      ALTER TABLE club_invoices DROP CONSTRAINT IF EXISTS club_invoices_status_check;
+      ALTER TABLE club_invoices ADD CONSTRAINT club_invoices_status_check CHECK (status IN ('pending','approved','rejected','cancelled'));
+      ALTER TABLE club_invoices
+        ADD COLUMN IF NOT EXISTS manual_payment_method TEXT,
+        ADD COLUMN IF NOT EXISTS manual_payment_note TEXT,
+        ADD COLUMN IF NOT EXISTS manual_paid_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
+    `);
+
+    await client.query(`
       ALTER TABLE registrations
         ADD COLUMN IF NOT EXISTS club_owed_amount NUMERIC(10,2),
-        ADD COLUMN IF NOT EXISTS club_invoice_id TEXT REFERENCES club_invoices(id) ON DELETE SET NULL;
+        ADD COLUMN IF NOT EXISTS club_invoice_id TEXT REFERENCES club_invoices(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS manual_payment_method TEXT,
+        ADD COLUMN IF NOT EXISTS manual_payment_note TEXT,
+        ADD COLUMN IF NOT EXISTS manual_paid_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
     `);
 
     await client.query(`
       ALTER TABLE idsc_registrations
         ADD COLUMN IF NOT EXISTS club_owed_amount NUMERIC(10,2),
-        ADD COLUMN IF NOT EXISTS club_invoice_id TEXT REFERENCES club_invoices(id) ON DELETE SET NULL;
+        ADD COLUMN IF NOT EXISTS club_invoice_id TEXT REFERENCES club_invoices(id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS manual_payment_method TEXT,
+        ADD COLUMN IF NOT EXISTS manual_payment_note TEXT,
+        ADD COLUMN IF NOT EXISTS manual_paid_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
     `);
+
+    // Migração idempotente única: consolida saldos legados por calibre (ammo_athlete_balances)
+    // para o novo saldo unificado independente de calibre e isolado por clube (ammo_athlete_club_balances),
+    // garantindo que saldos negativos anteriores sejam zerados (mínimo 0).
+    const ammoUnifiedMigrated = await client.query(
+      `SELECT value FROM settings WHERE key = 'ammo_unified_club_balances_v1'`
+    );
+    if (ammoUnifiedMigrated.rows.length === 0) {
+      await client.query(`
+        UPDATE ammo_athlete_allocations aa
+        SET quantity = COALESCE((
+          SELECT SUM(aai.quantity)::int
+          FROM ammo_athlete_allocation_items aai
+          WHERE aai.allocation_id = aa.id
+        ), 0)
+        WHERE aa.quantity = 0;
+      `);
+
+      await client.query(`
+        INSERT INTO ammo_athlete_club_balances (id, user_id, club_id, balance, updated_at)
+        SELECT
+          'acb_' || b.user_id || '_' || COALESCE(b.club_id, u.club_id),
+          b.user_id,
+          COALESCE(b.club_id, u.club_id) AS resolved_club_id,
+          GREATEST(0, SUM(GREATEST(0, b.balance)))::int AS total_balance,
+          NOW()
+        FROM ammo_athlete_balances b
+        JOIN users u ON u.id = b.user_id
+        WHERE COALESCE(b.club_id, u.club_id) IS NOT NULL
+          AND EXISTS (SELECT 1 FROM clubs c WHERE c.id = COALESCE(b.club_id, u.club_id))
+        GROUP BY b.user_id, COALESCE(b.club_id, u.club_id)
+        HAVING SUM(GREATEST(0, b.balance)) > 0
+        ON CONFLICT (user_id, club_id) DO NOTHING;
+      `);
+
+      await client.query(`UPDATE ammo_athlete_balances SET balance = 0 WHERE balance < 0;`);
+
+      await client.query(
+        `INSERT INTO settings (key, value) VALUES ('ammo_unified_club_balances_v1', '1') ON CONFLICT (key) DO NOTHING`
+      );
+    }
 
     // Anuidade real de atleta: rastreia uma cobrança PIX de anuidade pendente
     // (limpa quando confirmada). A anuidade em si continua sendo

@@ -356,7 +356,7 @@ export interface Registration {
   weaponId: string;
   weaponSource?: WeaponSource | string;
   crNumber: string;
-  paymentMethod: 'pix' | 'credit_card' | 'debit_card' | 'ticket' | 'account_money' | 'bank_transfer';
+  paymentMethod: 'pix' | 'credit_card' | 'debit_card' | 'ticket' | 'account_money' | 'bank_transfer' | 'cash' | 'manual' | 'other';
   paymentStatus: 'pending' | 'approved' | 'rejected';
   completionStatus: 'pending' | 'completed' | 'absent';
   registeredAt: string;
@@ -394,6 +394,9 @@ export interface Registration {
   clubOwedAmount?: number; // Valor devido ao clube organizador (só quando o clube do atleta é filiado, diferente do organizador)
   clubInvoiceId?: string; // NULL até entrar numa fatura gerada
   checkinId?: string; // Vínculo explícito com check-in físico no estande
+  manualPaymentMethod?: string;
+  manualPaymentNote?: string;
+  manualPaidByUserId?: string;
 }
 
 export interface StageScore {
@@ -605,7 +608,15 @@ export interface AmmoCaliberStock {
   totalNfNewAmmo: number;
   totalProduction: number;
   totalAllocated: number;
+  totalConsumed?: number;
   updatedAt?: string;
+}
+
+export interface AmmoClubSummary {
+  totalClubStock: number;
+  totalAllocated: number;
+  totalConsumed: number;
+  totalAthletesBalance: number;
 }
 
 export interface AmmoInvoiceItem {
@@ -662,6 +673,7 @@ export interface AmmoAthleteAllocation {
   athleteName?: string;
   athleteCpf?: string;
   date: string;
+  quantity?: number;
   notes?: string;
   createdAt?: string;
   items?: AmmoAthleteAllocationItem[];
@@ -671,6 +683,7 @@ export interface AmmoAthleteBalance {
   id: string;
   userId: string;
   clubId?: string;
+  clubName?: string;
   caliber: string;
   balance: number;
   updatedAt?: string;

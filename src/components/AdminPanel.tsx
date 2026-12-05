@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, Component } from 'react';
-import { Championship, ChampionshipInput, Registration, User, StageScore, Stage, StageInput, Weapon, WeaponLookupOption, Modality, Club, Post, MultiChampionship, MultiChampionshipItem, HomeBanner, AmmoCaliberStock, AmmoInvoice, AmmoProduction, AmmoRecycled, AmmoAthleteAllocation, AmmoAthleteBalance, AmmoAthleteNegativeBalance, TrainingSession, AnnuityPlan, AnnuityPayment, AnnuityCharge, ClubBulkRegistrationPrefill, IdscChampionship, IdscStage, IdscCourse, IdscRegistration, IdscResult, IdscTargetResult, LegacyMultiDiscount } from '../types';
+import { Championship, ChampionshipInput, Registration, User, StageScore, Stage, StageInput, Weapon, WeaponLookupOption, Modality, Club, Post, MultiChampionship, MultiChampionshipItem, HomeBanner, AmmoCaliberStock, AmmoClubSummary, AmmoInvoice, AmmoProduction, AmmoRecycled, AmmoAthleteAllocation, AmmoAthleteBalance, TrainingSession, AnnuityPlan, AnnuityPayment, AnnuityCharge, ClubBulkRegistrationPrefill, IdscChampionship, IdscStage, IdscCourse, IdscRegistration, IdscResult, IdscTargetResult, LegacyMultiDiscount } from '../types';
 import { CompetitionResultsViewer } from './CompetitionResultsViewer';
 import { ClubTemplatesManager } from './ClubTemplatesManager';
 import { ClubCertificatesViewer } from './ClubCertificatesViewer';
@@ -2601,13 +2601,14 @@ function TreinamentosCompeticoesAdminPanel({
       setAthleteAmmoBalances([]);
       return;
     }
-    fetch(`/api/ammo/athlete-balances/${selectedAthlete.id}`, {
+    const qs = effectiveClubId ? `?clubId=${encodeURIComponent(effectiveClubId)}` : '';
+    fetch(`/api/ammo/athlete-balances/${selectedAthlete.id}${qs}`, {
       headers: { 'x-user-id': currentUser.id }
     })
       .then(r => r.ok ? r.json() : { balances: [] })
       .then(data => setAthleteAmmoBalances(data.balances || []))
       .catch(() => setAthleteAmmoBalances([]));
-  }, [selectedAthlete, currentUser]);
+  }, [selectedAthlete, currentUser, effectiveClubId]);
 
   // Filtered Athletes
   const searchFilteredAthletes = React.useMemo(() => {
@@ -2785,7 +2786,8 @@ function TreinamentosCompeticoesAdminPanel({
       await loadAllTrainings();
 
       if (currentUser) {
-        const balRes = await fetch(`/api/ammo/athlete-balances/${selectedAthlete.id}`, {
+        const qs = effectiveClubId ? `?clubId=${encodeURIComponent(effectiveClubId)}` : '';
+        const balRes = await fetch(`/api/ammo/athlete-balances/${selectedAthlete.id}${qs}`, {
           headers: { 'x-user-id': currentUser.id }
         });
         if (balRes.ok) {
@@ -2817,7 +2819,8 @@ function TreinamentosCompeticoesAdminPanel({
       }
       setTrainingsList(prev => prev.filter(t => t.id !== id));
       if (currentUser && selectedAthlete) {
-        const balRes = await fetch(`/api/ammo/athlete-balances/${selectedAthlete.id}`, {
+        const qs = effectiveClubId ? `?clubId=${encodeURIComponent(effectiveClubId)}` : '';
+        const balRes = await fetch(`/api/ammo/athlete-balances/${selectedAthlete.id}${qs}`, {
           headers: { 'x-user-id': currentUser.id }
         });
         if (balRes.ok) {
@@ -3034,25 +3037,19 @@ function TreinamentosCompeticoesAdminPanel({
                     CPF: {selectedAthlete.cpf || 'N/A'} • CR: {selectedAthlete.crNumber || 'Não informado'}
                   </div>
                   {/* Ammo balances of selected athlete */}
-                  {athleteAmmoBalances.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      <span className="text-[10px] text-slate-400 font-semibold self-center">Saldos de Munição:</span>
-                      {athleteAmmoBalances.map(b => (
-                        <span
-                          key={b.id}
-                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
-                            b.balance < 0
-                              ? 'bg-red-50 text-red-700 border-red-300'
-                              : 'bg-blue-50 text-blue-800 border-blue-200'
-                          }`}
-                        >
-                          {b.caliber}: {b.balance} un{b.balance < 0 ? ' (Negativo)' : ''}
+                  {(() => {
+                    const totalBal = Math.max(0, athleteAmmoBalances.reduce((s, b) => s + (Number(b.balance) || 0), 0));
+                    return totalBal > 0 ? (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        <span className="text-[10px] text-slate-400 font-semibold self-center">Saldo de Munição:</span>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold border bg-blue-50 text-blue-800 border-blue-200">
+                          {totalBal} un (qualquer calibre)
                         </span>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-[10px] text-slate-400 italic block pt-0.5">Sem saldo de munições do clube alocado (consumos ficarão negativos)</span>
-                  )}
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-slate-400 italic block pt-0.5">Saldo de munições do clube: 0 un</span>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -3344,33 +3341,21 @@ function TreinamentosCompeticoesAdminPanel({
               </div>
 
               {Number(trainingForm.clubAmmoShots) > 0 && (() => {
-                const activeCaliber = (trainingForm.weaponCaliber || trainingForm.selectedWeapon?.caliber || '').trim();
-                const currentBalEntry = activeCaliber
-                  ? athleteAmmoBalances.find(b => b.caliber.trim().toLowerCase() === activeCaliber.toLowerCase())
-                  : undefined;
-                const currentBal = currentBalEntry ? currentBalEntry.balance : 0;
+                const currentBal = Math.max(0, athleteAmmoBalances.reduce((s, b) => s + (Number(b.balance) || 0), 0));
                 const clubShotsNum = Number(trainingForm.clubAmmoShots) || 0;
-                const projectedBal = currentBal - clubShotsNum;
-                const willBeNegative = projectedBal < 0;
+                const projectedBal = Math.max(0, currentBal - clubShotsNum);
 
                 return (
-                <div className={`space-y-2 p-3 rounded-xl border ${willBeNegative ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}`}>
-                  <p className={`text-[10.5px] font-medium ${willBeNegative ? 'text-red-700' : 'text-amber-700'}`}>
-                    ⚠️ <strong>Atenção:</strong> {trainingForm.clubAmmoShots} tiro(s) com munição do clube serão debitados automaticamente do saldo do atleta.
-                    {activeCaliber ? (
-                      <>
-                        {' '}Saldo atual ({activeCaliber}): <strong className="font-mono">{currentBal} un</strong> → ficará <strong className="font-mono">{projectedBal} un</strong>
-                        {willBeNegative && ' (contabilizado no negativo até nova atribuição pelo clube)'}.
-                      </>
-                    ) : (
-                      willBeNegative && ' Caso não haja munição atribuída, o saldo será contabilizado no negativo.'
-                    )}
+                <div className="space-y-2 p-3 rounded-xl border bg-amber-50 border-amber-200">
+                  <p className="text-[10.5px] font-medium text-amber-800">
+                    ℹ️ <strong>Atenção:</strong> {trainingForm.clubAmmoShots} tiro(s) com munição do clube serão debitados automaticamente do saldo do atleta (uso livre em qualquer calibre).
+                    {' '}Saldo atual: <strong className="font-mono">{currentBal} un</strong> → ficará <strong className="font-mono">{projectedBal} un</strong>.
                   </p>
 
-                  <div className={`pt-2 border-t space-y-1 ${willBeNegative ? 'border-red-200/70' : 'border-amber-200/60'}`}>
-                    <label className={`text-[10px] font-bold uppercase block ${willBeNegative ? 'text-red-900' : 'text-amber-900'}`}>Tipo de Munição do Clube Utilizada</label>
+                  <div className="pt-2 border-t border-amber-200/60 space-y-1">
+                    <label className="text-[10px] font-bold uppercase block text-amber-900">Tipo de Munição do Clube Utilizada</label>
                     <div className="flex gap-4 items-center">
-                      <label className={`flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${willBeNegative ? 'text-red-900' : 'text-amber-900'}`}>
+                      <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer text-amber-900">
                         <input
                           type="radio"
                           name="adminTrainingClubAmmoType"
@@ -3381,7 +3366,7 @@ function TreinamentosCompeticoesAdminPanel({
                         />
                         Munição Nova (NF)
                       </label>
-                      <label className={`flex items-center gap-1.5 text-xs font-semibold cursor-pointer ${willBeNegative ? 'text-red-900' : 'text-amber-900'}`}>
+                      <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer text-amber-900">
                         <input
                           type="radio"
                           name="adminTrainingClubAmmoType"
@@ -5031,23 +5016,17 @@ function CadastrarResultadosPanel({
                         <Package className="w-4 h-4 text-blue-600" />
                         <span>Origem da Munição e Penalidades</span>
                       </div>
-                      {selectedAthleteAmmoBalances.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] font-bold text-slate-500">Saldo Atleta:</span>
-                          {selectedAthleteAmmoBalances.map(b => (
-                            <span
-                              key={b.id}
-                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
-                                b.balance < 0
-                                  ? 'bg-red-50 text-red-700 border-red-300'
-                                  : 'bg-blue-50 text-blue-800 border-blue-200'
-                              }`}
-                            >
-                              {b.caliber}: {b.balance} un
+                      {(() => {
+                        const totalBal = Math.max(0, selectedAthleteAmmoBalances.reduce((s, b) => s + (Number(b.balance) || 0), 0));
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold text-slate-500">Saldo Atleta:</span>
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-blue-50 text-blue-800 border-blue-200">
+                              {totalBal} un (qualquer calibre)
                             </span>
-                          ))}
-                        </div>
-                      )}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="space-y-1">
@@ -5100,7 +5079,7 @@ function CadastrarResultadosPanel({
                     )}
 
                     <p className="text-[10px] text-slate-450 italic">
-                      * A soma dos tiros (munição própria + clube) deve ser exatamente igual ao total de tiros lançados nas séries. Tiros com munição do clube serão automaticamente abatidos do saldo do atleta — caso não tenha munição atribuída ou saldo suficiente, o saldo ficará contabilizado no negativo.
+                      * A soma dos tiros (munição própria + clube) deve ser exatamente igual ao total de tiros lançados nas séries. Tiros com munição do clube serão automaticamente abatidos do saldo disponível do atleta (mínimo 0, independente de calibre).
                     </p>
                   </div>
 
@@ -7052,25 +7031,38 @@ function IdscResultadosPanel({ currentUser, readOnly = false, scopeClubId, weapo
 // =============================================================================
 interface MunicoesManagerPanelProps {
   currentUser: User | null;
+  clubs: Club[];
   weaponLookupOptions: WeaponLookupOption[];
   onAddWeaponLookup: (kind: string, label: string) => Promise<{ error?: string }>;
   onRefreshData?: () => Promise<void>;
 }
 
-function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLookup, onRefreshData }: MunicoesManagerPanelProps) {
+function MunicoesManagerPanel({ currentUser, clubs, weaponLookupOptions, onAddWeaponLookup, onRefreshData }: MunicoesManagerPanelProps) {
   const [subTab, setSubTab] = useState<'entrada_nf' | 'estoque_recarga' | 'ponta_reciclado' | 'alocar_municoes'>('entrada_nf');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
+  // Isolamento por clube: club_admin sempre bloqueado ao próprio clube; master_admin inicia no seu clube e pode alternar
+  const [selectedClubId, setSelectedClubId] = useState<string>(() => currentUser?.clubId || clubs[0]?.id || '');
+  const effectiveClubId = currentUser?.role === 'master_admin'
+    ? (selectedClubId || currentUser?.clubId || clubs[0]?.id || '')
+    : (currentUser?.clubId || '');
+  const activeClubName = clubs.find(c => c.id === effectiveClubId)?.name || 'Meu Clube';
+
   // Overview data
   const [caliberStocks, setCaliberStocks] = useState<AmmoCaliberStock[]>([]);
+  const [clubSummary, setClubSummary] = useState<AmmoClubSummary>({
+    totalClubStock: 0,
+    totalAllocated: 0,
+    totalConsumed: 0,
+    totalAthletesBalance: 0,
+  });
   const [invoices, setInvoices] = useState<AmmoInvoice[]>([]);
   const [productions, setProductions] = useState<AmmoProduction[]>([]);
   const [recycledList, setRecycledList] = useState<AmmoRecycled[]>([]);
   const [recycledMap, setRecycledMap] = useState<Record<string, number>>({});
   const [allocations, setAllocations] = useState<AmmoAthleteAllocation[]>([]);
-  const [negativeBalances, setNegativeBalances] = useState<AmmoAthleteNegativeBalance[]>([]);
 
   // Inline "Cadastrar Novo Calibre" modal
   const [showNewCaliberModal, setShowNewCaliberModal] = useState(false);
@@ -7103,16 +7095,14 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
   const [recDate, setRecDate] = useState(new Date().toISOString().split('T')[0]);
   const [savingRec, setSavingRec] = useState(false);
 
-  // 4. Atribuir Munições State
+  // 4. Atribuir Munições State (independente de calibre!)
   const [athleteQuery, setAthleteQuery] = useState('');
   const [searchingAthletes, setSearchingAthletes] = useState(false);
-  const [foundAthletes, setFoundAthletes] = useState<Array<{ id: string; fullName: string; cpf?: string; crNumber?: string; ammoBalances?: Array<{ caliber: string; balance: number }> }>>([]);
-  const [selectedAthlete, setSelectedAthlete] = useState<{ id: string; fullName: string; cpf?: string; crNumber?: string; ammoBalances?: Array<{ caliber: string; balance: number }> } | null>(null);
+  const [foundAthletes, setFoundAthletes] = useState<Array<{ id: string; fullName: string; cpf?: string; crNumber?: string; ammoBalance?: number }>>([]);
+  const [selectedAthlete, setSelectedAthlete] = useState<{ id: string; fullName: string; cpf?: string; crNumber?: string; ammoBalance?: number } | null>(null);
   const [allocDate, setAllocDate] = useState(new Date().toISOString().split('T')[0]);
   const [allocNotes, setAllocNotes] = useState('');
-  const [allocItems, setAllocItems] = useState<Array<{ caliber: string; quantity: string }>>([
-    { caliber: '', quantity: '50' }
-  ]);
+  const [allocQty, setAllocQty] = useState('100');
   const [savingAlloc, setSavingAlloc] = useState(false);
   const [editingAllocId, setEditingAllocId] = useState<string | null>(null);
 
@@ -7121,23 +7111,30 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
   const [editingProdId, setEditingProdId] = useState<string | null>(null);
   const [editingRecId, setEditingRecId] = useState<string | null>(null);
 
+  const clubQueryParam = effectiveClubId ? `?clubId=${encodeURIComponent(effectiveClubId)}` : '';
+
   // Fetch overview data
   const loadAmmoOverview = async () => {
-    if (!currentUser) return;
+    if (!currentUser || !effectiveClubId) return;
     setLoading(true);
     try {
-      const r = await fetch('/api/ammo/overview', {
+      const r = await fetch(`/api/ammo/overview${clubQueryParam}`, {
         headers: { 'x-user-id': currentUser.id }
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Erro ao carregar munições');
       setCaliberStocks(data.caliberStocks || []);
+      setClubSummary(data.clubSummary || {
+        totalClubStock: 0,
+        totalAllocated: 0,
+        totalConsumed: 0,
+        totalAthletesBalance: 0,
+      });
       setInvoices(data.invoices || []);
       setProductions(data.productions || []);
       setRecycledList(data.recycledList || []);
       setRecycledMap(data.recycledMap || {});
       setAllocations(data.allocations || []);
-      setNegativeBalances(data.negativeBalances || []);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -7146,8 +7143,17 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
   };
 
   useEffect(() => {
+    setSelectedAthlete(null);
+    setAthleteQuery('');
+    setFoundAthletes([]);
+    setEditingAllocId(null);
+    setEditingInvoiceId(null);
+    setEditingProdId(null);
+    setEditingRecId(null);
+    setError('');
+    setSuccess('');
     loadAmmoOverview();
-  }, [currentUser]);
+  }, [currentUser?.id, effectiveClubId]);
 
   // Available calibers list from weaponLookupOptions
   const calibers = weaponLookupOptions.filter(o => o.kind === 'calibre').map(o => o.label);
@@ -7195,6 +7201,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
         method,
         headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser?.id || '' },
         body: JSON.stringify({
+          clubId: effectiveClubId,
           invoiceNumber: nfNumber,
           supplier: nfSupplier,
           date: nfDate,
@@ -7254,7 +7261,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     if (!window.confirm(`Deseja realmente excluir a Nota Fiscal ${num ? `Nº ${num}` : ''}?`)) return;
     setError(''); setSuccess('');
     try {
-      const r = await fetch(`/api/ammo/invoices/${id}`, {
+      const r = await fetch(`/api/ammo/invoices/${id}${clubQueryParam}`, {
         method: 'DELETE',
         headers: { 'x-user-id': currentUser?.id || '' }
       });
@@ -7283,7 +7290,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
       const r = await fetch('/api/ammo/initial-stock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser?.id || '' },
-        body: JSON.stringify({ caliber: initStockCaliber, initialStock: Number(initStockQty) })
+        body: JSON.stringify({ clubId: effectiveClubId, caliber: initStockCaliber, initialStock: Number(initStockQty) })
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Erro ao definir estoque inicial');
@@ -7316,7 +7323,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
       const r = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser?.id || '' },
-        body: JSON.stringify({ caliber: prodCaliber, quantity: Number(prodQty), date: prodDate })
+        body: JSON.stringify({ clubId: effectiveClubId, caliber: prodCaliber, quantity: Number(prodQty), date: prodDate })
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Erro ao salvar produção');
@@ -7350,7 +7357,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     if (!window.confirm(`Deseja realmente excluir este registro de produção de recarga (${caliber})?`)) return;
     setError(''); setSuccess('');
     try {
-      const r = await fetch(`/api/ammo/production/${id}`, {
+      const r = await fetch(`/api/ammo/production/${id}${clubQueryParam}`, {
         method: 'DELETE',
         headers: { 'x-user-id': currentUser?.id || '' }
       });
@@ -7382,7 +7389,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
       const r = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser?.id || '' },
-        body: JSON.stringify({ caliber: recCaliber, quantity: Number(recQty), date: recDate })
+        body: JSON.stringify({ clubId: effectiveClubId, caliber: recCaliber, quantity: Number(recQty), date: recDate })
       });
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || 'Erro ao salvar reciclado');
@@ -7416,7 +7423,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     if (!window.confirm(`Deseja realmente excluir este lançamento de pontas recicladas (${caliber})?`)) return;
     setError(''); setSuccess('');
     try {
-      const r = await fetch(`/api/ammo/recycled/${id}`, {
+      const r = await fetch(`/api/ammo/recycled/${id}${clubQueryParam}`, {
         method: 'DELETE',
         headers: { 'x-user-id': currentUser?.id || '' }
       });
@@ -7430,16 +7437,16 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     }
   };
 
-  // Athlete search for allocation
+  // Athlete search for allocation (restrito ao clube ativo)
   const handleSearchAthlete = async (q: string) => {
     setAthleteQuery(q);
-    if (!q || q.length < 3) {
+    if (!q || q.length < 3 || !effectiveClubId) {
       setFoundAthletes([]);
       return;
     }
     setSearchingAthletes(true);
     try {
-      const r = await fetch(`/api/members/search?q=${encodeURIComponent(q)}`, {
+      const r = await fetch(`/api/members/search?q=${encodeURIComponent(q)}&clubId=${encodeURIComponent(effectiveClubId)}`, {
         headers: { 'x-user-id': currentUser?.id || '' }
       });
       const d = await r.json();
@@ -7451,7 +7458,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     }
   };
 
-  // 4. Submit / Edit Allocation
+  // 4. Submit / Edit Allocation (independente de calibre)
   const handleAllocationSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -7460,8 +7467,9 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
       setError('Selecione o atleta que receberá as munições.');
       return;
     }
-    if (allocItems.some(i => !i.caliber || !i.quantity || Number(i.quantity) <= 0)) {
-      setError('Preencha o calibre e a quantidade de todas as linhas de munição.');
+    const qtyNum = Math.trunc(Number(allocQty) || 0);
+    if (qtyNum <= 0) {
+      setError('Informe uma quantidade válida de munições (maior que zero).');
       return;
     }
     setSavingAlloc(true);
@@ -7474,10 +7482,11 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
         method,
         headers: { 'Content-Type': 'application/json', 'x-user-id': currentUser?.id || '' },
         body: JSON.stringify({
+          clubId: effectiveClubId,
           userId: selectedAthlete.id,
           date: allocDate,
           notes: allocNotes,
-          items: allocItems.map(i => ({ caliber: i.caliber, quantity: Number(i.quantity) }))
+          quantity: qtyNum,
         })
       });
       const data = await r.json();
@@ -7488,7 +7497,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
       setAthleteQuery('');
       setFoundAthletes([]);
       setAllocNotes('');
-      setAllocItems([{ caliber: '', quantity: '50' }]);
+      setAllocQty('100');
       await loadAmmoOverview();
     } catch (err: any) {
       setError(err.message);
@@ -7501,7 +7510,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     if (!window.confirm(`Tem certeza que deseja excluir esta atribuição de munições para ${athleteName}? O saldo do atleta será ajustado.`)) return;
     setError(''); setSuccess('');
     try {
-      const r = await fetch(`/api/ammo/allocations/${allocId}`, {
+      const r = await fetch(`/api/ammo/allocations/${allocId}${clubQueryParam}`, {
         method: 'DELETE',
         headers: { 'x-user-id': currentUser?.id || '' }
       });
@@ -7512,7 +7521,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
         setEditingAllocId(null);
         setSelectedAthlete(null);
         setAthleteQuery('');
-        setAllocItems([{ caliber: '', quantity: '50' }]);
+        setAllocQty('100');
       }
       await loadAmmoOverview();
     } catch (err: any) {
@@ -7525,93 +7534,24 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     setSelectedAthlete({ id: al.userId, fullName: al.athleteName || 'Atleta', cpf: al.athleteCpf });
     setAllocDate(al.date ? al.date.split('T')[0] : new Date().toISOString().split('T')[0]);
     setAllocNotes(al.notes || '');
-    if (al.items && al.items.length > 0) {
-      setAllocItems(al.items.map(i => ({ caliber: i.caliber, quantity: String(i.quantity) })));
-    } else {
-      setAllocItems([{ caliber: '', quantity: '50' }]);
-    }
+    const totalQty = Number(al.quantity) > 0
+      ? Number(al.quantity)
+      : (al.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+    setAllocQty(String(totalQty > 0 ? totalQty : 100));
     setError('');
     setSuccess('');
-    if (currentUser) {
-      fetch(`/api/ammo/athlete-balances/${al.userId}`, {
+    if (currentUser && effectiveClubId) {
+      fetch(`/api/ammo/athlete-balances/${al.userId}?clubId=${encodeURIComponent(effectiveClubId)}`, {
         headers: { 'x-user-id': currentUser.id }
       })
         .then(r => r.json())
         .then(d => {
-          const bals = Array.isArray(d?.balances)
-            ? d.balances.map((b: any) => ({ caliber: b.caliber, balance: Number(b.balance) || 0 }))
-            : [];
-          setSelectedAthlete(prev => prev && prev.id === al.userId ? { ...prev, ammoBalances: bals } : prev);
+          const bal = Math.max(0, Number(d?.totalBalance) || 0);
+          setSelectedAthlete(prev => prev && prev.id === al.userId ? { ...prev, ammoBalance: bal } : prev);
         })
         .catch(() => {});
     }
   };
-
-  const handleSelectNegativeAthlete = (group: {
-    userId: string;
-    athleteName: string;
-    athleteCpf?: string;
-    athleteCr?: string;
-    items: AmmoAthleteNegativeBalance[];
-  }) => {
-    setEditingAllocId(null);
-    setError('');
-    setSuccess('');
-    setSelectedAthlete({
-      id: group.userId,
-      fullName: group.athleteName,
-      cpf: group.athleteCpf,
-      crNumber: group.athleteCr,
-      ammoBalances: group.items.map(i => ({ caliber: i.caliber, balance: i.balance })),
-    });
-    setFoundAthletes([]);
-    setAthleteQuery('');
-    setAllocItems(group.items.map(i => ({ caliber: i.caliber, quantity: String(Math.abs(i.balance)) })));
-    setAllocNotes('Regularização de saldo negativo');
-    if (currentUser) {
-      fetch(`/api/ammo/athlete-balances/${group.userId}`, {
-        headers: { 'x-user-id': currentUser.id }
-      })
-        .then(r => r.json())
-        .then(d => {
-          const bals = Array.isArray(d?.balances)
-            ? d.balances.map((b: any) => ({ caliber: b.caliber, balance: Number(b.balance) || 0 }))
-            : [];
-          setSelectedAthlete(prev => prev && prev.id === group.userId ? { ...prev, ammoBalances: bals } : prev);
-        })
-        .catch(() => {});
-    }
-  };
-
-  const negativeByAthlete = React.useMemo(() => {
-    const map = new Map<string, {
-      userId: string;
-      athleteName: string;
-      athleteCpf?: string;
-      athleteCr?: string;
-      clubName?: string;
-      items: AmmoAthleteNegativeBalance[];
-      totalNegative: number;
-    }>();
-    for (const item of negativeBalances) {
-      const existing = map.get(item.userId);
-      if (existing) {
-        existing.items.push(item);
-        existing.totalNegative += item.balance;
-      } else {
-        map.set(item.userId, {
-          userId: item.userId,
-          athleteName: item.athleteName,
-          athleteCpf: item.athleteCpf,
-          athleteCr: item.athleteCr,
-          clubName: item.clubName,
-          items: [item],
-          totalNegative: item.balance,
-        });
-      }
-    }
-    return Array.from(map.values()).sort((a, b) => a.totalNegative - b.totalNegative);
-  }, [negativeBalances]);
 
   const cancelEditingAllocation = () => {
     setEditingAllocId(null);
@@ -7619,7 +7559,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     setAthleteQuery('');
     setFoundAthletes([]);
     setAllocNotes('');
-    setAllocItems([{ caliber: '', quantity: '50' }]);
+    setAllocQty('100');
   };
 
   // Compute invoice total
@@ -7633,19 +7573,40 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
     <div className="space-y-6 text-slate-800 text-left">
       {/* Module Title Header */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row justify-between sm:items-center gap-4">
-        <div>
+        <div className="space-y-1">
           <h3 className="font-display font-bold text-slate-900 text-lg flex items-center gap-2">
             <Disc className="w-5 h-5 text-blue-600" />
             Gestão de Munições & Recarga do Clube
           </h3>
-          <p className="text-xs text-slate-400">Controle de Notas Fiscais de insumos, estoque principal, produção de pontas recicladas e alocação para atletas.</p>
+          <p className="text-xs text-slate-400">
+            Controle independente de Notas Fiscais, estoque principal, produção de pontas recicladas e alocação livre de calibre para os atletas do clube.
+          </p>
         </div>
-        <button
-          onClick={loadAmmoOverview}
-          className="text-xs text-blue-600 font-bold bg-blue-50 hover:bg-blue-100 px-3 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 self-start sm:self-center"
-        >
-          <RotateCcw className="w-3.5 h-3.5" /> Atualizar Dados
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+          {currentUser?.role === 'master_admin' && clubs.length > 0 ? (
+            <select
+              value={effectiveClubId}
+              onChange={e => setSelectedClubId(e.target.value)}
+              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-blue-500 max-w-[240px]"
+              title="Selecionar clube para gerenciar munições"
+            >
+              {clubs.map(c => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-[11px] font-bold text-slate-700 bg-slate-100 border border-slate-200 px-3 py-2 rounded-xl">
+              🏛️ {activeClubName}
+            </span>
+          )}
+          <button
+            onClick={loadAmmoOverview}
+            disabled={loading}
+            className="text-xs text-blue-600 font-bold bg-blue-50 hover:bg-blue-100 px-3 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+          >
+            <RotateCcw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Atualizar Dados
+          </button>
+        </div>
       </div>
 
       {/* Subtabs Menu Bar */}
@@ -7677,11 +7638,6 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
           className={`px-4 py-2.5 rounded-xl text-xs font-bold transition duration-150 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${subTab === 'alocar_municoes' ? 'bg-white text-blue-700 shadow-sm border border-slate-200' : 'text-slate-600 hover:text-slate-900'}`}
         >
           <span>🎯 Atribuir Munições ao atleta</span>
-          {negativeByAthlete.length > 0 && (
-            <span className="bg-red-600 text-white text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-full leading-none">
-              {negativeByAthlete.length}
-            </span>
-          )}
         </button>
       </div>
 
@@ -8022,11 +7978,35 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
       {/* SUBTAB 2: ESTOQUE / RECARGA */}
       {subTab === 'estoque_recarga' && (
         <div className="space-y-6">
+          {/* Resumo Consolidado do Clube */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <span className="text-[10px] font-bold uppercase text-slate-400 block">Estoque Total Clube</span>
+              <span className="text-lg font-mono font-bold text-emerald-700">{clubSummary.totalClubStock.toLocaleString('pt-BR')} un</span>
+              <span className="text-[10px] text-slate-400 block">Soma de todos os calibres</span>
+            </div>
+            <div className="bg-white rounded-2xl border border-blue-200 p-4 shadow-xs">
+              <span className="text-[10px] font-bold uppercase text-blue-600 block">Total Alocado (Livre)</span>
+              <span className="text-lg font-mono font-bold text-blue-700">{clubSummary.totalAllocated.toLocaleString('pt-BR')} un</span>
+              <span className="text-[10px] text-slate-400 block">Atribuído sem vínculo de calibre</span>
+            </div>
+            <div className="bg-white rounded-2xl border border-amber-200 p-4 shadow-xs">
+              <span className="text-[10px] font-bold uppercase text-amber-600 block">Consumo Real Clube</span>
+              <span className="text-lg font-mono font-bold text-amber-700">{clubSummary.totalConsumed.toLocaleString('pt-BR')} un</span>
+              <span className="text-[10px] text-slate-400 block">Treinos e competições do clube</span>
+            </div>
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">Saldo com Atletas</span>
+              <span className="text-lg font-mono font-bold text-slate-900">{clubSummary.totalAthletesBalance.toLocaleString('pt-BR')} un</span>
+              <span className="text-[10px] text-slate-400 block">Disponível para uso em qualquer calibre</span>
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-xs">
             <div className="pb-3 border-b border-slate-100 flex justify-between items-center">
               <div>
                 <h4 className="font-display font-bold text-slate-900 text-sm">Estoque Principal de Munições do Clube (por Calibre)</h4>
-                <p className="text-xs text-slate-400">Saldo atualizado com base no Estoque Inicial + Entrada NF (Munição Nova) + Recargas do Clube - Munições Alocadas para Atletas.</p>
+                <p className="text-xs text-slate-400">Saldo atualizado com base no Estoque Inicial + Entrada NF (Munição Nova) + Recargas do Clube − Consumo real por calibre em Treinos e Competições.</p>
               </div>
               <button
                 type="button"
@@ -8045,7 +8025,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                     <th className="py-2.5 px-2 text-center">Estoque Inicial</th>
                     <th className="py-2.5 px-2 text-center">Entrada NF (Nova)</th>
                     <th className="py-2.5 px-2 text-center">Produção / Recarga</th>
-                    <th className="py-2.5 px-2 text-center">Alocado Atletas</th>
+                    <th className="py-2.5 px-2 text-center">Consumo Clube</th>
                     <th className="py-2.5 px-2 text-right">Saldo Atual Clube</th>
                   </tr>
                 </thead>
@@ -8067,9 +8047,9 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                         </td>
                         <td className="py-3 px-2 text-center font-mono text-slate-600">+{cs.totalNfNewAmmo} un</td>
                         <td className="py-3 px-2 text-center font-mono text-slate-600">+{cs.totalProduction} un</td>
-                        <td className="py-3 px-2 text-center font-mono text-slate-600">-{cs.totalAllocated} un</td>
+                        <td className="py-3 px-2 text-center font-mono text-slate-600">-{cs.totalConsumed ?? cs.totalAllocated} un</td>
                         <td className="py-3 px-2 text-right font-mono">
-                          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${cs.currentStock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+                          <span className={`text-xs font-bold px-2.5 py-1 rounded-lg ${cs.currentStock > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-600'}`}>
                             {cs.currentStock} un
                           </span>
                         </td>
@@ -8366,62 +8346,18 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
         </div>
       )}
 
-      {/* SUBTAB 4: ATRIBUIR MUNIÇÕES AO ATLETA */}
+      {/* SUBTAB 4: ATRIBUIR MUNIÇÕES AO ATLETA (INDEPENDENTE DE CALIBRE) */}
       {subTab === 'alocar_municoes' && (
         <div className="space-y-6">
-          {/* Alerta de Atletas com Saldo Negativo */}
-          {negativeByAthlete.length > 0 && (
-            <div className="bg-red-50/80 rounded-2xl border border-red-200 p-5 space-y-3 shadow-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-red-200/70">
-                <div>
-                  <h4 className="font-display font-bold text-red-900 text-sm flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                    Atletas com Saldo Negativo de Munição ({negativeByAthlete.length})
-                  </h4>
-                  <p className="text-[11px] text-red-700">
-                    Estes atletas consumiram munição do clube sem saldo previamente atribuído (ou acima do saldo disponível). Atribua munições para compensar e regularizar o saldo.
-                  </p>
-                </div>
-              </div>
-              <div className="divide-y divide-red-200/60 max-h-64 overflow-y-auto pr-1">
-                {negativeByAthlete.map(group => (
-                  <div key={group.userId} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-red-950">{group.athleteName}</span>
-                        <span className="text-[10px] font-mono text-red-700">CPF: {group.athleteCpf || 'Não informado'}</span>
-                        {group.clubName && (
-                          <span className="text-[10px] text-red-600">• {group.clubName}</span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {group.items.map(it => (
-                          <span key={it.id} className="text-[10px] font-mono font-bold bg-white text-red-700 border border-red-300 px-2 py-0.5 rounded-md">
-                            {it.caliber}: {it.balance} un
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectNegativeAthlete(group)}
-                      className="text-[11px] font-bold bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-xl transition cursor-pointer shrink-0 self-start sm:self-center"
-                    >
-                      Regularizar / Atribuir
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs">
             <div className="pb-3 border-b border-slate-100 flex flex-col sm:flex-row justify-between sm:items-start gap-2">
               <div>
                 <h4 className="font-display font-bold text-slate-900 text-sm">
-                  {editingAllocId ? 'Editar Atribuição de Munições do Clube' : 'Atribuir Munições do clube para o atleta'}
+                  {editingAllocId ? 'Editar Atribuição de Munições do Clube' : 'Atribuir Munições do Clube para o Atleta'}
                 </h4>
-                <p className="text-xs text-slate-400">Ao salvar, a quantidade é deduzida do estoque principal do clube e transferida para o saldo individual do atleta (compensando automaticamente eventuais saldos negativos). Quando o atleta consumir munição do clube sem saldo atribuído, o saldo passa a ser contabilizado no negativo.</p>
+                <p className="text-xs text-slate-400">
+                  A atribuição é independente de calibre: aloque a quantidade desejada (ex: 100 munições) e o atleta poderá utilizá-las em treinos e competições com qualquer calibre.
+                </p>
               </div>
               {editingAllocId && (
                 <button
@@ -8437,56 +8373,19 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
             <form onSubmit={handleAllocationSubmit} className="space-y-6">
               {/* Athlete Selection */}
               <div className="space-y-2">
-                <label className="text-[10px] font-bold text-slate-500 uppercase block">1. Selecionar Atleta Filiado</label>
+                <label className="text-[10px] font-bold text-slate-500 uppercase block">1. Selecionar Atleta Filiado ao Clube</label>
 
                 {selectedAthlete ? (
-                  <div className={`p-4 rounded-xl flex flex-col sm:flex-row justify-between sm:items-center gap-3 border ${
-                    selectedAthlete.ammoBalances?.some(b => b.balance < 0)
-                      ? 'bg-red-50/60 border-red-200'
-                      : 'bg-blue-50 border-blue-200'
-                  }`}>
+                  <div className="p-4 rounded-xl flex flex-col sm:flex-row justify-between sm:items-center gap-3 border bg-blue-50 border-blue-200">
                     <div>
                       <span className="font-bold text-xs text-slate-900 block">{selectedAthlete.fullName}</span>
                       <span className="text-[10px] text-slate-600 font-mono block">CPF: {selectedAthlete.cpf || 'Não informado'} | CR: {selectedAthlete.crNumber || 'Sem CR'}</span>
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] font-bold text-slate-700 uppercase">Saldo Atual:</span>
-                        {selectedAthlete.ammoBalances && selectedAthlete.ammoBalances.length > 0 ? (
-                          selectedAthlete.ammoBalances.map((b, idx) => (
-                            <span
-                              key={idx}
-                              className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
-                                b.balance < 0
-                                  ? 'bg-red-100 text-red-800 border-red-300'
-                                  : 'bg-white text-blue-800 border-blue-200'
-                              }`}
-                            >
-                              {b.caliber}: {b.balance} un{b.balance < 0 ? ' (Negativo)' : ''}
-                            </span>
-                          ))
-                        ) : (
-                          <span className="text-[10px] text-blue-600 italic font-mono">Sem saldo de munições</span>
-                        )}
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-white text-blue-800 border-blue-200">
+                          {Math.max(0, Number(selectedAthlete.ammoBalance) || 0)} un (qualquer calibre)
+                        </span>
                       </div>
-                      {!editingAllocId && selectedAthlete.ammoBalances?.some(b => b.balance < 0) && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2">
-                          <span className="text-[10px] text-red-700 font-semibold">
-                            ⚠️ Este atleta possui saldo negativo. A atribuição será compensada automaticamente.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const negs = (selectedAthlete.ammoBalances || []).filter(b => b.balance < 0);
-                              if (negs.length > 0) {
-                                setAllocItems(negs.map(b => ({ caliber: b.caliber, quantity: String(Math.abs(b.balance)) })));
-                                if (!allocNotes) setAllocNotes('Regularização de saldo negativo');
-                              }
-                            }}
-                            className="text-[10px] font-bold text-red-700 bg-white hover:bg-red-100 border border-red-300 px-2 py-0.5 rounded-lg transition cursor-pointer"
-                          >
-                            Preencher para zerar negativo
-                          </button>
-                        </div>
-                      )}
                     </div>
                     {!editingAllocId && (
                       <button
@@ -8502,14 +8401,14 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                   <div className="relative">
                     <input
                       type="text"
-                      placeholder="Digite o nome ou CPF do atleta (mínimo 3 caracteres)..."
+                      placeholder="Digite o nome ou CPF do atleta do clube (mínimo 3 caracteres)..."
                       value={athleteQuery}
                       onChange={e => handleSearchAthlete(e.target.value)}
                       className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl text-xs font-semibold outline-none focus:border-blue-500"
                     />
 
                     {searchingAthletes && (
-                      <p className="text-[10px] text-slate-400 mt-1">Buscando atletas...</p>
+                      <p className="text-[10px] text-slate-400 mt-1">Buscando atletas do clube...</p>
                     )}
 
                     {!searchingAthletes && foundAthletes.length > 0 && (
@@ -8529,22 +8428,9 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                               <span className="text-[10px] text-slate-400 font-mono block">CPF: {a.cpf || 'Não informado'}</span>
                               <div className="flex flex-wrap items-center gap-1">
                                 <span className="text-[9.5px] font-bold text-slate-500 uppercase font-mono">Saldo Atual:</span>
-                                {a.ammoBalances && a.ammoBalances.length > 0 ? (
-                                  a.ammoBalances.map((b, idx) => (
-                                    <span
-                                      key={idx}
-                                      className={`text-[9.5px] font-mono font-bold px-1.5 py-0.2 rounded ${
-                                        b.balance < 0
-                                          ? 'bg-red-100 text-red-700 border border-red-200'
-                                          : 'bg-slate-100 text-blue-700'
-                                      }`}
-                                    >
-                                      {b.caliber}: {b.balance} un
-                                    </span>
-                                  ))
-                                ) : (
-                                  <span className="text-[9.5px] text-slate-400 italic">Sem saldo</span>
-                                )}
+                                <span className="text-[9.5px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 text-blue-700">
+                                  {Math.max(0, Number(a.ammoBalance) || 0)} un (livre)
+                                </span>
                               </div>
                             </div>
                             <span className="text-[10px] font-bold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-full">Selecionar</span>
@@ -8571,7 +8457,7 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                   <label className="text-[10px] font-bold text-slate-500 uppercase block">Observações / Motivo (opcional)</label>
                   <input
                     type="text"
-                    placeholder="Ex: Treino oficial de fim de semana"
+                    placeholder="Ex: Pacote mensal / Treino oficial de fim de semana"
                     value={allocNotes}
                     onChange={e => setAllocNotes(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-200 p-3 rounded-xl text-xs font-semibold outline-none focus:border-blue-500"
@@ -8579,85 +8465,40 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
                 </div>
               </div>
 
-              {/* Ammo items to allocate */}
+              {/* Quantity to allocate (caliber-free) */}
               <div className="space-y-3 pt-2 border-t border-slate-100">
-                <div className="flex justify-between items-center">
-                  <label className="text-[10px] font-bold text-slate-500 uppercase block">2. Linhas de Munições a Atribuir</label>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenCaliberModal()}
-                    className="text-[11px] font-bold text-blue-600 hover:text-blue-800 flex items-center gap-1 cursor-pointer"
-                  >
-                    + Cadastrar Novo Calibre
-                  </button>
+                <label className="text-[10px] font-bold text-slate-500 uppercase block">2. Quantidade de Munições a Atribuir (Uso Livre em Qualquer Calibre)</label>
+
+                <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-end gap-4">
+                  <div className="flex-1 space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block">Quantidade (unidades)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      required
+                      value={allocQty}
+                      onChange={e => setAllocQty(e.target.value)}
+                      placeholder="Ex: 100"
+                      className="w-full bg-white border border-slate-200 p-3 rounded-xl text-sm font-mono font-bold text-slate-900 outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[50, 100, 200, 500].map(preset => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setAllocQty(String(preset))}
+                        className={`px-3 py-2.5 rounded-xl text-xs font-mono font-bold border transition cursor-pointer ${
+                          allocQty === String(preset)
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-blue-50 hover:text-blue-700'
+                        }`}
+                      >
+                        {preset} un
+                      </button>
+                    ))}
+                  </div>
                 </div>
-
-                <div className="space-y-3">
-                  {allocItems.map((item, idx) => (
-                    <div key={idx} className="bg-slate-50 border border-slate-200 p-3 rounded-xl grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
-                      <div className="sm:col-span-6 space-y-1">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block">Calibre</label>
-                        <select
-                          value={item.caliber}
-                          onChange={e => {
-                            const newItems = [...allocItems];
-                            newItems[idx].caliber = e.target.value;
-                            setAllocItems(newItems);
-                          }}
-                          className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs font-semibold outline-none"
-                        >
-                          <option value="">Selecione o calibre...</option>
-                          {item.caliber && !caliberStocks.some(cs => cs.caliber === item.caliber) && (
-                            <option value={item.caliber}>
-                              {item.caliber} (Saldo do atleta)
-                            </option>
-                          )}
-                          {caliberStocks.map(cs => (
-                            <option key={cs.caliber} value={cs.caliber}>
-                              {cs.caliber} (Estoque Clube: {cs.currentStock} un)
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="sm:col-span-4 space-y-1">
-                        <label className="text-[10px] font-bold text-slate-500 uppercase block">Quantidade (unidades)</label>
-                        <input
-                          type="number"
-                          min="1"
-                          value={item.quantity}
-                          onChange={e => {
-                            const newItems = [...allocItems];
-                            newItems[idx].quantity = e.target.value;
-                            setAllocItems(newItems);
-                          }}
-                          className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs font-mono font-semibold text-center outline-none"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2 flex justify-end">
-                        {allocItems.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setAllocItems(allocItems.filter((_, i) => i !== idx))}
-                            className="p-2 text-slate-400 hover:text-red-500 transition cursor-pointer"
-                            title="Remover linha"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setAllocItems([...allocItems, { caliber: '', quantity: '50' }])}
-                  className="text-xs font-bold text-blue-600 hover:text-blue-800 bg-blue-50 px-3 py-2 rounded-xl transition cursor-pointer"
-                >
-                  + Adicionar Outro Calibre
-                </button>
               </div>
 
               <div className="flex justify-end pt-4 border-t border-slate-100">
@@ -8679,47 +8520,48 @@ function MunicoesManagerPanel({ currentUser, weaponLookupOptions, onAddWeaponLoo
               <p className="text-xs text-slate-400">Nenhuma atribuição realizada ainda.</p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {allocations.map(al => (
-                  <div key={al.id} className="py-3 space-y-1.5 text-xs">
-                    <div className="flex justify-between items-center">
-                      <div>
-                        <span className="font-bold text-slate-900 text-sm">{al.athleteName}</span>
-                        <span className="text-slate-500 ml-2 font-mono">({al.athleteCpf || 'Sem CPF'})</span>
-                        <span className="text-slate-400 ml-2 font-mono">• Data: {formatDisplayDate(al.date)}</span>
+                {allocations.map(al => {
+                  const totalQty = Number(al.quantity) > 0
+                    ? Number(al.quantity)
+                    : (al.items || []).reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+                  return (
+                    <div key={al.id} className="py-3 space-y-1.5 text-xs">
+                      <div className="flex justify-between items-center">
+                        <div>
+                          <span className="font-bold text-slate-900 text-sm">{al.athleteName}</span>
+                          <span className="text-slate-500 ml-2 font-mono">({al.athleteCpf || 'Sem CPF'})</span>
+                          <span className="text-slate-400 ml-2 font-mono">• Data: {formatDisplayDate(al.date)}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => startEditingAllocation(al)}
+                            className="text-[11px] text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 font-bold px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1"
+                            title="Editar atribuição"
+                          >
+                            <Pencil className="w-3 h-3" /> Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAllocation(al.id, al.athleteName || 'Atleta')}
+                            className="text-[11px] text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 font-bold px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1"
+                            title="Excluir atribuição"
+                          >
+                            <Trash2 className="w-3 h-3" /> Excluir
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => startEditingAllocation(al)}
-                          className="text-[11px] text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 font-bold px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1"
-                          title="Editar atribuição"
-                        >
-                          <Pencil className="w-3 h-3" /> Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAllocation(al.id, al.athleteName || 'Atleta')}
-                          className="text-[11px] text-red-600 hover:text-red-800 bg-red-50 hover:bg-red-100 font-bold px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1"
-                          title="Excluir atribuição"
-                        >
-                          <Trash2 className="w-3 h-3" /> Excluir
-                        </button>
+
+                      {al.notes && <p className="text-[11px] text-slate-500 italic">Obs: {al.notes}</p>}
+
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <span className="bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] px-2.5 py-0.5 rounded-md font-bold">
+                          +{totalQty} un • Livre (qualquer calibre)
+                        </span>
                       </div>
                     </div>
-
-                    {al.notes && <p className="text-[11px] text-slate-500 italic">Obs: {al.notes}</p>}
-
-                    {al.items && al.items.length > 0 && (
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        {al.items.map((it, idx) => (
-                          <span key={idx} className="bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] px-2 py-0.5 rounded-md font-bold">
-                            {it.caliber}: {it.quantity} un
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -13505,6 +13347,17 @@ export default function AdminPanel({
           />
         );
 
+      case 'municoes':
+        return (
+          <MunicoesManagerPanel
+            currentUser={currentUser}
+            clubs={clubs || []}
+            weaponLookupOptions={weaponLookupOptions}
+            onAddWeaponLookup={onAddWeaponLookup}
+            onRefreshData={onRefreshData}
+          />
+        );
+
       case 'relatorios_declaracoes':
         return (
           <ClubReportsViewer
@@ -14360,8 +14213,16 @@ export default function AdminPanel({
               registrations={registrations}
               championships={championships}
               clubs={clubs}
+              users={users}
+              stages={stages}
+              modalities={modalities}
+              currentUser={currentUser}
               franchiseClubId={currentUser?.clubId}
               annuityPayments={annuityPayments}
+              onManualSettleComplete={async () => {
+                if (onRefreshData) await onRefreshData();
+                await loadFranchiseFinanceData();
+              }}
             />
 
             {/* Extrato cronológico de recebimentos (inscrições + anuidades) */}
@@ -14567,7 +14428,10 @@ export default function AdminPanel({
             stages={stages}
             entries={franchiseInvoiceEntries}
             history={franchiseInvoiceHistory}
-            onRefresh={loadFranchiseFinanceData}
+            onRefresh={async () => {
+              await loadFranchiseFinanceData();
+              if (onRefreshData) await onRefreshData();
+            }}
             billingSuccessMsg={billingSuccessMsg}
           />
         );
@@ -16815,16 +16679,6 @@ export default function AdminPanel({
         );
       }
 
-      case 'municoes':
-        return (
-          <MunicoesManagerPanel
-            currentUser={currentUser}
-            weaponLookupOptions={weaponLookupOptions}
-            onAddWeaponLookup={onAddWeaponLookup}
-            onRefreshData={onRefreshData}
-          />
-        );
-
       case 'treinamentos_competicoes':
         return (
           <TreinamentosCompeticoesAdminPanel
@@ -17383,6 +17237,7 @@ export default function AdminPanel({
                 { id: 'validar_checkins', label: 'Validar Check-in', icon: ShieldCheck },
                 { id: 'registrar_treinamentos', label: 'Registrar Treinamentos', icon: Crosshair },
                 { id: 'validar_treinamentos', label: 'Validar Treinamento', icon: CheckCircle2 },
+                { id: 'municoes', label: 'Munições', icon: Disc },
                 { id: 'relatorios_declaracoes', label: 'Relatórios e Declarações', icon: FileText }
               ].map((item) => {
                 const Icon = item.icon;
@@ -17464,7 +17319,6 @@ export default function AdminPanel({
                 {expandedSections.adm && (
                   <div className="pl-3 border-l border-slate-100 space-y-0.5 mt-1">
                     <button onClick={() => setPlataformaMenu('cadastro_armas')} className={`w-full text-left px-3 py-2 rounded text-[11px] font-semibold transition ${plataformaMenu === 'cadastro_armas' ? 'text-blue-600 bg-blue-50/50' : 'text-slate-650 hover:bg-slate-50'}`}>Cadastro de armas</button>
-                    <button onClick={() => setPlataformaMenu('municoes')} className={`w-full text-left px-3 py-2 rounded text-[11px] font-semibold transition ${plataformaMenu === 'municoes' ? 'text-blue-600 bg-blue-50/50' : 'text-slate-655'}`}>Munições</button>
                     <button onClick={() => setPlataformaMenu('filtro_resultados')} className={`w-full text-left px-3 py-2 rounded text-[11px] font-semibold transition ${plataformaMenu === 'filtro_resultados' ? 'text-blue-600 bg-blue-50/50' : 'text-slate-650 hover:bg-slate-50'}`}>Filtro Resultados</button>
                     <button onClick={() => setPlataformaMenu('consulta_inscricoes')} className={`w-full text-left px-3 py-2 rounded text-[11px] font-semibold transition ${plataformaMenu === 'consulta_inscricoes' ? 'text-blue-600 bg-blue-50/50' : 'text-slate-650 hover:bg-slate-50'}`}>Consulta Inscrições</button>
                     <button onClick={() => setPlataformaMenu('relatorios_declaracoes')} className={`w-full text-left px-3 py-2 rounded text-[11px] font-semibold transition ${plataformaMenu === 'relatorios_declaracoes' ? 'text-blue-600 bg-blue-50/50' : 'text-slate-650 hover:bg-slate-50'}`}>Relatórios e declarações</button>
