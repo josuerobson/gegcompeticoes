@@ -216,6 +216,9 @@ export function exportClubHabitualitiesSummaryToExcel(params: {
       } else if (item.activities.length > 0) {
         statusText = `${item.activities.length} freq.`;
         statusColor = 'color:#1d4ed8;font-weight:bold;';
+      } else if (onlyPendingWeaponsMode) {
+        statusText = 'Sem registros (0/8)';
+        statusColor = 'color:#be123c;font-weight:bold;';
       } else {
         statusText = 'Sem registros';
         statusColor = 'color:#94a3b8;';

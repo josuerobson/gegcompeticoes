@@ -500,12 +500,12 @@ export default function ClubReportsViewer({
   }, [clubAthletes, startD, endD, loadedTrainings, registrations, stageScores, stages, championships, weapons, modalities, weaponsById]);
 
   const athletesWithPendingWeaponsCount = useMemo(() => {
-    return evaluatedClubAthletes.filter(entry => entry.pendingWeaponsCount > 0).length;
+    return evaluatedClubAthletes.filter(entry => entry.pendingWeaponsCount > 0 || entry.activities.length === 0).length;
   }, [evaluatedClubAthletes]);
 
   const globalData = useMemo(() => {
     return evaluatedClubAthletes.filter(entry => {
-      if (onlyPendingWeapons) return entry.pendingWeaponsCount > 0;
+      if (onlyPendingWeapons) return entry.pendingWeaponsCount > 0 || entry.activities.length === 0;
       if (onlyWithActivities) return entry.activities.length > 0;
       if (onlyWithoutActivities) return entry.activities.length === 0;
       return true;
@@ -514,6 +514,14 @@ export default function ClubReportsViewer({
 
   const totalPendingWeaponsInView = useMemo(() => {
     return globalData.reduce((acc, curr) => acc + curr.pendingWeaponsCount, 0);
+  }, [globalData]);
+
+  const athletesWithPendingWeaponsOnlyInView = useMemo(() => {
+    return globalData.filter(curr => curr.pendingWeaponsCount > 0).length;
+  }, [globalData]);
+
+  const athletesWithoutActivitiesInView = useMemo(() => {
+    return globalData.filter(curr => curr.activities.length === 0).length;
   }, [globalData]);
 
   // Format extensive date
@@ -563,6 +571,18 @@ export default function ClubReportsViewer({
 
   const buildPendingNotificationMessage = (athlete: User, pendingWeapons: WeaponHabitualitySummary[]) => {
     const periodStr = `${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}`;
+
+    if (pendingWeapons.length === 0) {
+      return [
+        `Olá, ${athlete.fullName}! Tudo bem?`,
+        `Aqui é do ${clubFantasy || clubName}.`,
+        '',
+        `No período de ${periodStr}, não identificamos nenhum registro de habitualidade em seu cadastro (o Exército Brasileiro exige o mínimo de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades anuais por arma).`,
+        '',
+        'Agende seus treinamentos ou competições no estande para manter sua regularidade em dia!'
+      ].join('\n');
+    }
+
     const weaponsLines = pendingWeapons.map(w => {
       const title = `${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber})`;
       const idPart = w.sigma && w.sigma !== 'N/A' ? `Série: ${w.serial} | SIGMA: ${w.sigma}` : `Série: ${w.serial}`;
@@ -829,7 +849,7 @@ export default function ClubReportsViewer({
   const handleExportSummaryExcel = () => {
     if (globalData.length === 0) return;
     const filterLabel = onlyPendingWeapons
-      ? `Armas utilizadas com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`
+      ? `Armas utilizadas com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades ou sem registros`
       : onlyWithActivities
         ? 'Apenas com habitualidades'
         : onlyWithoutActivities
@@ -1027,7 +1047,7 @@ export default function ClubReportsViewer({
                 className={`flex items-center gap-1.5 text-xs cursor-pointer font-semibold select-none ${
                   onlyPendingWeapons ? 'text-amber-800' : 'text-slate-700'
                 }`}
-                title="Consulta todas as armas com lançamentos de habitualidade do atleta no período e exibe somente as que não atingiram 8 registros"
+                title="Consulta todas as armas com lançamentos de habitualidade do atleta no período (exibindo somente as abaixo de 8) e também inclui atletas sem nenhuma habitualidade no período"
               >
                 <input
                   type="checkbox"
@@ -1109,18 +1129,19 @@ export default function ClubReportsViewer({
             </div>
           </div>
 
-          {/* Contextual Banner when filtering by pending weapons (< 8 per weapon) */}
+          {/* Contextual Banner when filtering by pending weapons (< 8 per weapon) or zero habitualities */}
           {onlyPendingWeapons && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="text-xs text-amber-900 leading-relaxed">
                   <span className="font-bold">
-                    {globalData.length} atleta(s) com arma(s) abaixo de {MIN_HABITUALITIES_PER_WEAPON} habitualidades
+                    {globalData.length} atleta(s) pendente(s) no período
                   </span>{' '}
-                  ({totalPendingWeaponsInView} arma(s) utilizada(s) no período entre{' '}
+                  ({athletesWithPendingWeaponsOnlyInView} com {totalPendingWeaponsInView} arma(s) abaixo de {MIN_HABITUALITIES_PER_WEAPON} habitualidades e{' '}
+                  {athletesWithoutActivitiesInView} sem nenhuma habitualidade entre{' '}
                   <span className="font-semibold">{startDate.split('-').reverse().join('/')}</span> e{' '}
-                  <span className="font-semibold">{endDate.split('-').reverse().join('/')}</span>). Considera todas as armas com lançamentos de habitualidade no período e exibe somente as que ainda não atingiram {MIN_HABITUALITIES_PER_WEAPON}.
+                  <span className="font-semibold">{endDate.split('-').reverse().join('/')}</span>). Exibe somente as armas que ainda não atingiram {MIN_HABITUALITIES_PER_WEAPON} registros.
                 </div>
               </div>
               <button
@@ -1154,9 +1175,10 @@ export default function ClubReportsViewer({
                   const pendingWeapons = weaponSummaries.filter(w => w.isPending);
                   const weaponsToRender = onlyPendingWeapons ? pendingWeapons : weaponSummaries;
                   const showWeaponDetails = onlyPendingWeapons || Boolean(expandedWeaponRows[athlete.id]);
+                  const canNotify = pendingWeapons.length > 0 || (onlyPendingWeapons && activities.length === 0);
                   const rawPhone = athlete.cellPhone || athlete.phone || '';
                   const waPhone = formatWhatsAppPhone(rawPhone);
-                  const waHref = waPhone && pendingWeapons.length > 0
+                  const waHref = waPhone && canNotify
                     ? `https://wa.me/${waPhone}?text=${encodeURIComponent(buildPendingNotificationMessage(athlete, pendingWeapons))}`
                     : null;
 
@@ -1174,7 +1196,13 @@ export default function ClubReportsViewer({
                       <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap">{athlete.crNumber || '—'}</td>
                       <td className="py-2.5 px-3">
                         {weaponSummaries.length === 0 ? (
-                          <span className="text-[10px] text-slate-400">Nenhuma</span>
+                          onlyPendingWeapons ? (
+                            <span className="text-[10px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded inline-block">
+                              Sem habitualidades no período
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-slate-400">Nenhuma</span>
+                          )
                         ) : showWeaponDetails ? (
                           <div className="space-y-1 min-w-[240px]">
                             {weaponsToRender.map(w => (
@@ -1254,20 +1282,29 @@ export default function ClubReportsViewer({
                           <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
                             {activities.length} freq.
                           </span>
+                        ) : onlyPendingWeapons ? (
+                          <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded inline-flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-rose-600" />
+                            Sem registros (0/{MIN_HABITUALITIES_PER_WEAPON})
+                          </span>
                         ) : (
                           <span className="text-[10px] font-semibold text-slate-400">Sem registros</span>
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {pendingWeapons.length > 0 && (
+                          {canNotify && (
                             waHref ? (
                               <a
                                 href={waHref}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
-                                title={`Enviar aviso via WhatsApp (${rawPhone}) listando as armas abaixo de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`}
+                                title={
+                                  pendingWeapons.length > 0
+                                    ? `Enviar aviso via WhatsApp (${rawPhone}) listando as armas abaixo de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`
+                                    : `Enviar aviso via WhatsApp (${rawPhone}) informando ausência de habitualidades no período`
+                                }
                               >
                                 <MessageCircle className="w-3 h-3" />
                                 Notificar

@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(reports): agrupar armas utilizadas nas habitualidades do periodo e exibir somente as abaixo de 8` |
-| Data/hora | 2026-12-07T10:01:00-03:00 |
+| Mensagem | `feat(reports): incluir atletas sem habitualidade no periodo no filtro de armas abaixo de 8` |
+| Data/hora | 2026-12-07T10:12:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -63,8 +63,8 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
   - **Motivo**: Muitas armas utilizadas pelos atletas em treinos e competições (incluindo registros legados ou pendentes de atribuição de CPF) já possuem lançamentos de habitualidade; consultar a partir das habitualidades reais do período captura 100% das armas em uso pelo atleta e destaca exatamente quais ainda precisam completar 8 registros.
   - **Solução Implementada**:
     1. `computeWeaponSummaries(activities)` em `ClubReportsViewer.tsx` agora agrupa todas as habitualidades válidas do atleta no período por arma (`id:${act.weaponId}`, com enriquecimento de metadados via `weaponsById` e fallback por número/modelo/calibre), contabilizando `count`, `missing = Math.max(0, 8 - count)` e `ownerLabel` predominante (`Própria`, `Clube` ou `Terceiro`).
-    2. Quando o filtro `Armas c/ menos de 8 habitualidades` está ativo, a coluna `Armas (< 8 hab.)`, a notificação WhatsApp/copiar e a exportação `Exportar Excel (Resumo)` (`onlyPendingWeaponsMode: true`) exibem **exclusivamente** as armas com `count < 8` (omitindo as que já atingiram 8+). Fora do filtro, a coluna `Armas Utilizadas` exibe o resumo compacto expansível com todas as armas usadas no período.
-  - **O que NÃO fazer no futuro**: Não restringir este filtro apenas a armas vinculadas ao CPF (`isWeaponLinkedToAthlete`) sem confirmação do usuário, nem exibir armas que já atingiram 8+ habitualidades quando o filtro `Armas c/ menos de 8 habitualidades` estiver ativo.
+    2. Quando o filtro `Armas c/ menos de 8 habitualidades` está ativo, inclui tanto atletas com ao menos uma arma utilizada abaixo de 8 registros (`pendingWeaponsCount > 0`) quanto **todos os atletas sem nenhuma habitualidade registrada no período** (`activities.length === 0`). Na coluna `Armas (< 8 hab.)`, na notificação WhatsApp/copiar e na exportação `Exportar Excel (Resumo)` (`onlyPendingWeaponsMode: true`), exibe **exclusivamente** as armas com `count < 8` (omitindo as que já atingiram 8+), e para atletas sem registros no período exibe selo `Sem habitualidades no período` / `Sem registros (0/8)` com mensagem de notificação própria. Fora do filtro, a coluna `Armas Utilizadas` exibe o resumo compacto expansível com todas as armas usadas no período.
+  - **O que NÃO fazer no futuro**: Não restringir este filtro apenas a armas vinculadas ao CPF (`isWeaponLinkedToAthlete`), não excluir atletas com 0 habitualidades no período desse filtro, e não exibir armas que já atingiram 8+ habitualidades quando o filtro `Armas c/ menos de 8 habitualidades` estiver ativo.
 
 - **Filtro de Armas Vinculadas com Menos de 8 Habitualidades por Arma em Relatórios e Declarações (SUBSTITUÍDO ACIMA em 2026-12-07) (`ClubReportsViewer.tsx`, `src/utils/habitualitiesExport.ts`)**:
   - **Solicitação do Usuário**: Adicionar um filtro simplificado na tela `Relatórios e Declarações` (entre datas) para localizar todos os atletas que possuem armas vinculadas com menos de 8 registros de habitualidades por arma no período filtrado (exigência anual do Exército Brasileiro), permitindo ao gestor identificar e notificar os atletas pendentes.
