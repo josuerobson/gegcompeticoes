@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(reports): filtro de atletas com armas vinculadas abaixo de 8 habitualidades no periodo e notificacao` |
-| Data/hora | 2026-12-07T09:16:00-03:00 |
+| Mensagem | `feat(reports): agrupar armas utilizadas nas habitualidades do periodo e exibir somente as abaixo de 8` |
+| Data/hora | 2026-12-07T10:01:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -58,7 +58,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 
 ## Decisions made this session, and why
 
-- **Filtro de Armas Vinculadas com Menos de 8 Habitualidades por Arma em Relatórios e Declarações (`ClubReportsViewer.tsx`, `src/utils/habitualitiesExport.ts`)**:
+- **Filtro de Armas Utilizadas nas Habitualidades do Período (< 8 registros) em Relatórios e Declarações (`ClubReportsViewer.tsx`, `src/utils/habitualitiesExport.ts`)**:
+  - **Refinamento Solicitado pelo Usuário**: Alterar a forma de localizar as armas para não depender apenas das armas vinculadas ao CPF do atleta — em vez disso, consultar primeiro **todas as armas utilizadas por cada atleta nas habitualidades dentro do período selecionado**, contabilizar o total de habitualidades de cada arma utilizada e, no filtro, **exibir somente as armas que não atingiram 8 registros**.
+  - **Motivo**: Muitas armas utilizadas pelos atletas em treinos e competições (incluindo registros legados ou pendentes de atribuição de CPF) já possuem lançamentos de habitualidade; consultar a partir das habitualidades reais do período captura 100% das armas em uso pelo atleta e destaca exatamente quais ainda precisam completar 8 registros.
+  - **Solução Implementada**:
+    1. `computeWeaponSummaries(activities)` em `ClubReportsViewer.tsx` agora agrupa todas as habitualidades válidas do atleta no período por arma (`id:${act.weaponId}`, com enriquecimento de metadados via `weaponsById` e fallback por número/modelo/calibre), contabilizando `count`, `missing = Math.max(0, 8 - count)` e `ownerLabel` predominante (`Própria`, `Clube` ou `Terceiro`).
+    2. Quando o filtro `Armas c/ menos de 8 habitualidades` está ativo, a coluna `Armas (< 8 hab.)`, a notificação WhatsApp/copiar e a exportação `Exportar Excel (Resumo)` (`onlyPendingWeaponsMode: true`) exibem **exclusivamente** as armas com `count < 8` (omitindo as que já atingiram 8+). Fora do filtro, a coluna `Armas Utilizadas` exibe o resumo compacto expansível com todas as armas usadas no período.
+  - **O que NÃO fazer no futuro**: Não restringir este filtro apenas a armas vinculadas ao CPF (`isWeaponLinkedToAthlete`) sem confirmação do usuário, nem exibir armas que já atingiram 8+ habitualidades quando o filtro `Armas c/ menos de 8 habitualidades` estiver ativo.
+
+- **Filtro de Armas Vinculadas com Menos de 8 Habitualidades por Arma em Relatórios e Declarações (SUBSTITUÍDO ACIMA em 2026-12-07) (`ClubReportsViewer.tsx`, `src/utils/habitualitiesExport.ts`)**:
   - **Solicitação do Usuário**: Adicionar um filtro simplificado na tela `Relatórios e Declarações` (entre datas) para localizar todos os atletas que possuem armas vinculadas com menos de 8 registros de habitualidades por arma no período filtrado (exigência anual do Exército Brasileiro), permitindo ao gestor identificar e notificar os atletas pendentes.
   - **Solução Implementada**:
     1. **Cálculo por Arma Vinculada (`ClubReportsViewer.tsx`)**: Indexação O(1) das armas vinculadas aos atletas (`ownerType !== 'pendente' && ownerType !== 'clube'`, via `ownerId` ou CPF normalizado — mesma regra de `isWeaponLinkedToAthlete`). Cada atividade válida em `computeAthleteHabitualities` agora preserva `weaponId`, contabilizando as habitualidades do período por arma (com fallback por Série/SIGMA apenas para registros próprios legados). Atletas sem armas vinculadas são excluídos do filtro; atletas com múltiplas armas entram assim que qualquer arma vinculada possuir `< 8` registros (mesmo que o total somado de habitualidades seja >= 8 ou inclua armas do clube).

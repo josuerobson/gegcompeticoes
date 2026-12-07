@@ -407,87 +407,76 @@ export default function ClubReportsViewer({
     });
   };
 
-  // Índice O(1) de armas vinculadas por atleta (mesma regra de isWeaponLinkedToAthlete: exclui pendente e clube)
-  const linkedWeaponsIndex = useMemo(() => {
-    const byOwnerId = new Map<string, Weapon[]>();
-    const byCpf = new Map<string, Weapon[]>();
+  // Mapa O(1) de armas cadastradas por ID para enriquecer metadados (Série, SIGMA, fabricante)
+  const weaponsById = useMemo(() => {
+    const map = new Map<string, Weapon>();
     for (const w of weapons || []) {
-      if (!w || w.ownerType === 'pendente' || w.ownerType === 'clube') continue;
-      if (w.ownerId) {
-        const list = byOwnerId.get(w.ownerId);
-        if (list) list.push(w);
-        else byOwnerId.set(w.ownerId, [w]);
-      }
-      const cleanCpf = (w.cpf || '').replace(/\D/g, '');
-      if (cleanCpf) {
-        const list = byCpf.get(cleanCpf);
-        if (list) list.push(w);
-        else byCpf.set(cleanCpf, [w]);
-      }
+      if (w?.id) map.set(w.id, w);
     }
-    return { byOwnerId, byCpf };
+    return map;
   }, [weapons]);
 
-  const computeWeaponSummaries = (athlete: User, activities: HabitualityItem[]): WeaponHabitualitySummary[] => {
-    const linkedMap = new Map<string, Weapon>();
-    const byOwner = linkedWeaponsIndex.byOwnerId.get(athlete.id) || [];
-    for (const w of byOwner) linkedMap.set(w.id, w);
-    const athleteCpf = (athlete.cpf || '').replace(/\D/g, '');
-    if (athleteCpf) {
-      const byCpf = linkedWeaponsIndex.byCpf.get(athleteCpf) || [];
-      for (const w of byCpf) linkedMap.set(w.id, w);
-    }
+  // Agrupa TODAS as armas efetivamente utilizadas pelo atleta nas habitualidades do período selecionado
+  // (independentemente de estarem vinculadas ao CPF) e contabiliza o total de registros por arma.
+  const computeWeaponSummaries = (activities: HabitualityItem[]): WeaponHabitualitySummary[] => {
+    if (!activities || activities.length === 0) return [];
 
-    const linkedWeapons = Array.from(linkedMap.values());
-    if (linkedWeapons.length === 0) return [];
-
-    const countByWeaponId = new Map<string, number>();
-    const weaponIdByCode = new Map<string, string>();
-    for (const w of linkedWeapons) {
-      countByWeaponId.set(w.id, 0);
-      const codes = [w.sigmaNumber, w.weaponNumber, w.serialNumber]
-        .map(normalizeWeaponCode)
-        .filter(Boolean);
-      for (const code of codes) {
-        if (!weaponIdByCode.has(code)) {
-          weaponIdByCode.set(code, w.id);
-        }
+    const grouped = new Map<
+      string,
+      {
+        weaponId: string;
+        model: string;
+        manufacturer: string;
+        caliber: string;
+        serial: string;
+        sigma: string;
+        ownerCounts: Record<string, number>;
+        count: number;
       }
-    }
+    >();
 
     for (const act of activities) {
-      if (act.weaponId && countByWeaponId.has(act.weaponId)) {
-        countByWeaponId.set(act.weaponId, (countByWeaponId.get(act.weaponId) || 0) + 1);
-        continue;
+      const key = act.weaponId
+        ? `id:${act.weaponId}`
+        : `fallback:${normalizeWeaponCode(act.weaponNumber) || 'sn'}|${(act.model || '').trim().toUpperCase()}|${(act.caliber || '').trim().toUpperCase()}`;
+
+      let entry = grouped.get(key);
+      if (!entry) {
+        const weaponObj = act.weaponId ? weaponsById.get(act.weaponId) : undefined;
+        entry = {
+          weaponId: act.weaponId || key,
+          model: weaponObj?.model || act.model || 'Modelo N/I',
+          manufacturer: weaponObj?.manufacturer || (act.manufacturer && act.manufacturer !== 'Não informado' ? act.manufacturer : ''),
+          caliber: weaponObj?.caliber || act.caliber || 'N/A',
+          serial: weaponObj ? resolveWeaponSerial(weaponObj) : (act.weaponNumber || 'S/N'),
+          sigma: weaponObj ? ((weaponObj.sigmaNumber || '').trim() || 'N/A') : (act.sigma || 'N/A'),
+          ownerCounts: {},
+          count: 0,
+        };
+        grouped.set(key, entry);
       }
-      // Fallback para registros legados sem weaponId compatível, desde que arma própria
-      if (act.weaponOwnerText === 'Própria') {
-        const actCodes = [act.sigma, act.weaponNumber].map(normalizeWeaponCode).filter(Boolean);
-        let matchedId: string | undefined;
-        for (const code of actCodes) {
-          matchedId = weaponIdByCode.get(code);
-          if (matchedId) break;
-        }
-        if (matchedId) {
-          countByWeaponId.set(matchedId, (countByWeaponId.get(matchedId) || 0) + 1);
-        }
-      }
+
+      entry.count += 1;
+      const ownerKey = act.weaponOwnerText || 'Própria';
+      entry.ownerCounts[ownerKey] = (entry.ownerCounts[ownerKey] || 0) + 1;
     }
 
-    return linkedWeapons
-      .map(w => {
-        const count = countByWeaponId.get(w.id) || 0;
-        const missing = Math.max(0, MIN_HABITUALITIES_PER_WEAPON - count);
+    return Array.from(grouped.values())
+      .map(entry => {
+        const ownerLabel = Object.entries(entry.ownerCounts)
+          .sort((a, b) => b[1] - a[1])[0]?.[0] || 'Própria';
+        const missing = Math.max(0, MIN_HABITUALITIES_PER_WEAPON - entry.count);
         return {
-          weaponId: w.id,
-          model: w.model || 'Modelo N/I',
-          manufacturer: w.manufacturer || '',
-          caliber: w.caliber || 'N/A',
-          serial: resolveWeaponSerial(w),
-          sigma: (w.sigmaNumber || '').trim() || 'N/A',
-          count,
+          weaponId: entry.weaponId,
+          model: entry.model,
+          manufacturer: entry.manufacturer,
+          caliber: entry.caliber,
+          serial: entry.serial,
+          sigma: entry.sigma,
+          ownerLabel,
+          count: entry.count,
           missing,
-          isPending: count < MIN_HABITUALITIES_PER_WEAPON,
+          isPending: entry.count < MIN_HABITUALITIES_PER_WEAPON,
         };
       })
       .sort((a, b) => {
@@ -504,11 +493,11 @@ export default function ClubReportsViewer({
   const evaluatedClubAthletes = useMemo(() => {
     return clubAthletes.map(athlete => {
       const activities = computeAthleteHabitualities(athlete, startD, endD);
-      const weaponSummaries = computeWeaponSummaries(athlete, activities);
+      const weaponSummaries = computeWeaponSummaries(activities);
       const pendingWeaponsCount = weaponSummaries.filter(w => w.isPending).length;
       return { athlete, activities, weaponSummaries, pendingWeaponsCount };
     });
-  }, [clubAthletes, startD, endD, loadedTrainings, registrations, stageScores, stages, championships, weapons, modalities, linkedWeaponsIndex]);
+  }, [clubAthletes, startD, endD, loadedTrainings, registrations, stageScores, stages, championships, weapons, modalities, weaponsById]);
 
   const athletesWithPendingWeaponsCount = useMemo(() => {
     return evaluatedClubAthletes.filter(entry => entry.pendingWeaponsCount > 0).length;
@@ -569,8 +558,8 @@ export default function ClubReportsViewer({
 
   const singleAthleteWeaponSummaries = useMemo(() => {
     if (!singleAthlete) return [];
-    return computeWeaponSummaries(singleAthlete, singleAthleteActivities);
-  }, [singleAthlete, singleAthleteActivities, linkedWeaponsIndex]);
+    return computeWeaponSummaries(singleAthleteActivities);
+  }, [singleAthlete, singleAthleteActivities, weaponsById]);
 
   const buildPendingNotificationMessage = (athlete: User, pendingWeapons: WeaponHabitualitySummary[]) => {
     const periodStr = `${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}`;
@@ -584,7 +573,7 @@ export default function ClubReportsViewer({
       `Olá, ${athlete.fullName}! Tudo bem?`,
       `Aqui é do ${clubFantasy || clubName}.`,
       '',
-      `No período de ${periodStr}, identificamos arma(s) vinculada(s) ao seu cadastro com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades registradas (mínimo anual exigido pelo Exército Brasileiro):`,
+      `No período de ${periodStr}, identificamos arma(s) utilizada(s) em suas habitualidades com menos de ${MIN_HABITUALITIES_PER_WEAPON} registros (mínimo anual exigido pelo Exército Brasileiro):`,
       '',
       weaponsLines,
       '',
@@ -840,7 +829,7 @@ export default function ClubReportsViewer({
   const handleExportSummaryExcel = () => {
     if (globalData.length === 0) return;
     const filterLabel = onlyPendingWeapons
-      ? `Armas vinculadas com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`
+      ? `Armas utilizadas com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`
       : onlyWithActivities
         ? 'Apenas com habitualidades'
         : onlyWithoutActivities
@@ -857,7 +846,8 @@ export default function ClubReportsViewer({
       startDate,
       endDate,
       globalData,
-      filterLabel
+      filterLabel,
+      onlyPendingWeaponsMode: onlyPendingWeapons
     });
   };
 
@@ -1037,7 +1027,7 @@ export default function ClubReportsViewer({
                 className={`flex items-center gap-1.5 text-xs cursor-pointer font-semibold select-none ${
                   onlyPendingWeapons ? 'text-amber-800' : 'text-slate-700'
                 }`}
-                title="Filtra atletas que possuem ao menos uma arma vinculada com menos de 8 habitualidades válidas no período"
+                title="Consulta todas as armas com lançamentos de habitualidade do atleta no período e exibe somente as que não atingiram 8 registros"
               >
                 <input
                   type="checkbox"
@@ -1126,11 +1116,11 @@ export default function ClubReportsViewer({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="text-xs text-amber-900 leading-relaxed">
                   <span className="font-bold">
-                    {globalData.length} atleta(s) com pendência de habitualidade por arma
+                    {globalData.length} atleta(s) com arma(s) abaixo de {MIN_HABITUALITIES_PER_WEAPON} habitualidades
                   </span>{' '}
-                  ({totalPendingWeaponsInView} arma(s) vinculada(s) abaixo de {MIN_HABITUALITIES_PER_WEAPON} registros entre{' '}
+                  ({totalPendingWeaponsInView} arma(s) utilizada(s) no período entre{' '}
                   <span className="font-semibold">{startDate.split('-').reverse().join('/')}</span> e{' '}
-                  <span className="font-semibold">{endDate.split('-').reverse().join('/')}</span>). Atletas sem armas vinculadas não entram neste filtro.
+                  <span className="font-semibold">{endDate.split('-').reverse().join('/')}</span>). Considera todas as armas com lançamentos de habitualidade no período e exibe somente as que ainda não atingiram {MIN_HABITUALITIES_PER_WEAPON}.
                 </div>
               </div>
               <button
@@ -1151,7 +1141,9 @@ export default function ClubReportsViewer({
                   <th className="py-2.5 px-3">Atleta</th>
                   <th className="py-2.5 px-3">CPF</th>
                   <th className="py-2.5 px-3">CR</th>
-                  <th className="py-2.5 px-3">Armas Vinculadas</th>
+                  <th className="py-2.5 px-3">
+                    {onlyPendingWeapons ? `Armas (< ${MIN_HABITUALITIES_PER_WEAPON} hab.)` : 'Armas Utilizadas'}
+                  </th>
                   <th className="py-2.5 px-3 text-center">Habitualidades</th>
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3 text-right">Ação</th>
@@ -1160,6 +1152,7 @@ export default function ClubReportsViewer({
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {globalData.map(({ athlete, activities, weaponSummaries, pendingWeaponsCount }) => {
                   const pendingWeapons = weaponSummaries.filter(w => w.isPending);
+                  const weaponsToRender = onlyPendingWeapons ? pendingWeapons : weaponSummaries;
                   const showWeaponDetails = onlyPendingWeapons || Boolean(expandedWeaponRows[athlete.id]);
                   const rawPhone = athlete.cellPhone || athlete.phone || '';
                   const waPhone = formatWhatsAppPhone(rawPhone);
@@ -1183,8 +1176,8 @@ export default function ClubReportsViewer({
                         {weaponSummaries.length === 0 ? (
                           <span className="text-[10px] text-slate-400">Nenhuma</span>
                         ) : showWeaponDetails ? (
-                          <div className="space-y-1 min-w-[230px]">
-                            {weaponSummaries.map(w => (
+                          <div className="space-y-1 min-w-[240px]">
+                            {weaponsToRender.map(w => (
                               <div
                                 key={w.weaponId}
                                 className={`text-[10.5px] px-2 py-1 rounded-md border flex items-center justify-between gap-2 ${
@@ -1193,9 +1186,14 @@ export default function ClubReportsViewer({
                                     : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
                                 }`}
                               >
-                                <span className="truncate" title={`${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber}) • Série: ${w.serial} • SIGMA: ${w.sigma}`}>
+                                <span className="truncate" title={`${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber}) • Série: ${w.serial} • SIGMA: ${w.sigma}${w.ownerLabel ? ` • Origem: ${w.ownerLabel}` : ''}`}>
                                   <strong className="font-semibold">{w.model}</strong>{' '}
                                   <span className="text-[10px] opacity-80">({w.caliber}) • {w.serial}</span>
+                                  {w.ownerLabel && w.ownerLabel !== 'Própria' && (
+                                    <span className="ml-1 text-[9.5px] font-semibold px-1 py-0.2 rounded bg-white/80 border border-current/20">
+                                      {w.ownerLabel}
+                                    </span>
+                                  )}
                                 </span>
                                 <span
                                   className={`font-mono font-bold text-[10px] shrink-0 whitespace-nowrap ${
@@ -1528,7 +1526,7 @@ export default function ClubReportsViewer({
                   {singleAthleteWeaponSummaries.length > 0 && (
                     <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
                       <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">
-                        Regularidade por Arma Vinculada (Mínimo {MIN_HABITUALITIES_PER_WEAPON} no período)
+                        Habitualidades por Arma Utilizada (Mínimo {MIN_HABITUALITIES_PER_WEAPON} no período)
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                         {singleAthleteWeaponSummaries.map(w => (

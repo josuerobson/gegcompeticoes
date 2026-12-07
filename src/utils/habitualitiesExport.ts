@@ -32,6 +32,7 @@ export interface WeaponHabitualitySummary {
   caliber: string;
   serial: string;
   sigma: string;
+  ownerLabel?: string;
   count: number;
   missing: number;
   isPending: boolean;
@@ -156,7 +157,7 @@ function wrapExcelHtml(title: string, content: string): string {
 }
 
 /**
- * Exporta o resumo consolidado de atletas do clube (Atleta, CPF, CR, Telefone, Armas Vinculadas, Habitualidades, Status)
+ * Exporta o resumo consolidado de atletas do clube (Atleta, CPF, CR, Telefone, Armas Utilizadas, Habitualidades, Status)
  */
 export function exportClubHabitualitiesSummaryToExcel(params: {
   club: ClubExportInfo;
@@ -164,8 +165,9 @@ export function exportClubHabitualitiesSummaryToExcel(params: {
   endDate: string;
   globalData: GlobalHabitualityAthlete[];
   filterLabel?: string;
+  onlyPendingWeaponsMode?: boolean;
 }) {
-  const { club, startDate, endDate, globalData, filterLabel } = params;
+  const { club, startDate, endDate, globalData, filterLabel, onlyPendingWeaponsMode } = params;
   const now = new Date().toLocaleString('pt-BR');
   const periodStr = `${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}`;
   const totalActivities = globalData.reduce((acc, curr) => acc + curr.activities.length, 0);
@@ -176,11 +178,11 @@ export function exportClubHabitualitiesSummaryToExcel(params: {
     'CPF',
     'CR',
     'Telefone / WhatsApp',
-    'Armas Vinculadas',
+    'Armas Utilizadas',
     'Armas < 8 Hab.',
     'Habitualidades',
     'Situação Regularidade',
-    'Detalhamento por Arma (Período)'
+    onlyPendingWeaponsMode ? 'Armas Abaixo de 8 Habitualidades (Período)' : 'Detalhamento por Arma Utilizada (Período)'
   ];
 
   const headerCells = headers
@@ -195,16 +197,17 @@ export function exportClubHabitualitiesSummaryToExcel(params: {
     .map((item, idx) => {
       const bg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
       const summaries = item.weaponSummaries || [];
-      const pendingCount = item.pendingWeaponsCount ?? summaries.filter(w => w.isPending).length;
-      const hasLinked = summaries.length > 0;
+      const pendingSummaries = summaries.filter(w => w.isPending);
+      const pendingCount = item.pendingWeaponsCount ?? pendingSummaries.length;
+      const hasWeapons = summaries.length > 0;
       const phoneText = item.athlete.cellPhone || item.athlete.phone || '—';
 
       let statusText: string;
       let statusColor: string;
-      if (hasLinked && pendingCount > 0) {
+      if (hasWeapons && pendingCount > 0) {
         statusText = `Pendente (${pendingCount}/${summaries.length} arma${summaries.length > 1 ? 's' : ''} < 8)`;
         statusColor = 'color:#b45309;font-weight:bold;';
-      } else if (hasLinked) {
+      } else if (hasWeapons) {
         statusText = 'Regular (todas armas 8+)';
         statusColor = 'color:#047857;font-weight:bold;';
       } else if (item.activities.length >= 8) {
@@ -218,16 +221,18 @@ export function exportClubHabitualitiesSummaryToExcel(params: {
         statusColor = 'color:#94a3b8;';
       }
 
-      const weaponsDetailText = hasLinked
-        ? summaries
+      const listForExport = onlyPendingWeaponsMode ? pendingSummaries : summaries;
+      const weaponsDetailText = listForExport.length > 0
+        ? listForExport
             .map(w => {
-              const label = `${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber}) [Série: ${w.serial}]`;
+              const ownerSuffix = w.ownerLabel && w.ownerLabel !== 'Própria' ? ` [${w.ownerLabel}]` : '';
+              const label = `${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber}) [Série: ${w.serial}]${ownerSuffix}`;
               return w.isPending
                 ? `${label}: ${w.count}/8 (faltam ${w.missing})`
                 : `${label}: ${w.count}/8 (OK)`;
             })
             .join(' | ')
-        : 'Sem armas vinculadas';
+        : 'Sem registros no período';
 
       return `<tr>
         <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:10px;font-weight:bold;">${idx + 1}</td>
