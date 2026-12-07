@@ -1,9 +1,26 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Calendar, Users, Filter, Download, Loader2, CheckCircle, ShieldAlert, FileSpreadsheet, Search, X, FileText } from 'lucide-react';
+import { Calendar, Users, Filter, Download, Loader2, CheckCircle, ShieldAlert, FileSpreadsheet, Search, X, FileText, AlertTriangle, MessageCircle, Copy, Check } from 'lucide-react';
 import { downloadPdfFromHtml, downloadMultiSectionPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
-import { exportClubHabitualitiesSummaryToExcel, exportClubHabitualitiesCompleteToExcel, exportIndividualHabitualityToExcel, formatExitAndDuration } from '../utils/habitualitiesExport';
-import { normalizeSearchText } from '../utils/textSearch';
+import { exportClubHabitualitiesSummaryToExcel, exportClubHabitualitiesCompleteToExcel, exportIndividualHabitualityToExcel, formatExitAndDuration, WeaponHabitualitySummary } from '../utils/habitualitiesExport';
+import { normalizeSearchText, resolveWeaponSerial } from '../utils/textSearch';
 import { User, Club, TrainingSession, Registration, StageScore, Stage, Championship, Weapon, Modality } from '../types';
+
+const MIN_HABITUALITIES_PER_WEAPON = 8;
+const INVALID_WEAPON_CODES = new Set(['S/N', 'N/A', 'SN', '-', '--', '—']);
+
+function normalizeWeaponCode(value?: string | null): string {
+  const cleaned = (value || '').trim().toUpperCase();
+  if (!cleaned || INVALID_WEAPON_CODES.has(cleaned)) return '';
+  return cleaned;
+}
+
+function formatWhatsAppPhone(raw?: string | null): string | null {
+  const digits = (raw || '').replace(/\D/g, '');
+  if (!digits || digits.length < 10) return null;
+  if (digits.startsWith('55') && digits.length >= 12) return digits;
+  if (digits.length === 10 || digits.length === 11) return `55${digits}`;
+  return digits;
+}
 
 interface ClubReportsViewerProps {
   currentUser: User | null;
@@ -30,6 +47,7 @@ interface HabitualityItem {
   modality: string;
   stageNum?: number;
   score: number | string;
+  weaponId?: string;
   weaponClass: string;
   model: string;
   weaponNumber: string;
@@ -76,6 +94,9 @@ export default function ClubReportsViewer({
   // Global filters
   const [onlyWithActivities, setOnlyWithActivities] = useState(false);
   const [onlyWithoutActivities, setOnlyWithoutActivities] = useState(false);
+  const [onlyPendingWeapons, setOnlyPendingWeapons] = useState(false);
+  const [expandedWeaponRows, setExpandedWeaponRows] = useState<Record<string, boolean>>({});
+  const [copiedAthleteId, setCopiedAthleteId] = useState<string | null>(null);
   const [athleteSearchQuery, setAthleteSearchQuery] = useState('');
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [pdfProgress, setPdfProgress] = useState('');
@@ -93,8 +114,12 @@ export default function ClubReportsViewer({
     }
     const loadTrainings = async () => {
       try {
+        const token = typeof window !== 'undefined' ? localStorage.getItem('gg_token') : null;
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        if (currentUser?.id) headers['x-user-id'] = currentUser.id;
         const res = await fetch('/api/trainings?all=true', {
-          headers: currentUser?.id ? { 'x-user-id': currentUser.id } : undefined
+          headers: Object.keys(headers).length > 0 ? headers : undefined
         });
         if (res.ok) {
           const data = await res.json();
@@ -190,6 +215,7 @@ export default function ClubReportsViewer({
         eventType: 'Treinamento',
         eventName: 'TREINAMENTO NO ESTANDE',
         modality: t.modality || 'Treinamento Livre',
+        weaponId: w.id || t.weaponId || undefined,
         weaponClass: w.weaponClass || 'Pistola',
         model: w.model,
         weaponNumber: w.weaponNumber || w.serialNumber || 'N/A',
@@ -283,6 +309,7 @@ export default function ClubReportsViewer({
         modality: s.modality || (reg?.modalityId ? (modalities.find(m => m.id === reg.modalityId)?.name || 'Modalidade Oficial') : (stage?.title || 'Modalidade Oficial')),
         stageNum: s.stageNum || stage?.stageNum,
         score: s.score !== undefined && s.score !== null ? s.score : (reg?.totalPoints ?? '-'),
+        weaponId: w.id || reg?.weaponId || undefined,
         weaponClass: w.weaponClass || 'Pistola',
         model: w.model,
         weaponNumber: w.weaponNumber || w.serialNumber || 'N/A',
@@ -358,6 +385,7 @@ export default function ClubReportsViewer({
         modality: reg.modalityId ? (modalities.find(m => m.id === reg.modalityId)?.name || 'Modalidade Oficial') : (stage?.title || 'Modalidade Oficial'),
         stageNum: stage?.stageNum,
         score: reg.totalPoints !== undefined && reg.totalPoints !== null ? reg.totalPoints : '-',
+        weaponId: w.id || reg.weaponId || undefined,
         weaponClass: w.weaponClass || 'Pistola',
         model: w.model,
         weaponNumber: w.weaponNumber || w.serialNumber || 'N/A',
@@ -379,20 +407,125 @@ export default function ClubReportsViewer({
     });
   };
 
-  // Pre-calculate habitualities for all club athletes
+  // Índice O(1) de armas vinculadas por atleta (mesma regra de isWeaponLinkedToAthlete: exclui pendente e clube)
+  const linkedWeaponsIndex = useMemo(() => {
+    const byOwnerId = new Map<string, Weapon[]>();
+    const byCpf = new Map<string, Weapon[]>();
+    for (const w of weapons || []) {
+      if (!w || w.ownerType === 'pendente' || w.ownerType === 'clube') continue;
+      if (w.ownerId) {
+        const list = byOwnerId.get(w.ownerId);
+        if (list) list.push(w);
+        else byOwnerId.set(w.ownerId, [w]);
+      }
+      const cleanCpf = (w.cpf || '').replace(/\D/g, '');
+      if (cleanCpf) {
+        const list = byCpf.get(cleanCpf);
+        if (list) list.push(w);
+        else byCpf.set(cleanCpf, [w]);
+      }
+    }
+    return { byOwnerId, byCpf };
+  }, [weapons]);
+
+  const computeWeaponSummaries = (athlete: User, activities: HabitualityItem[]): WeaponHabitualitySummary[] => {
+    const linkedMap = new Map<string, Weapon>();
+    const byOwner = linkedWeaponsIndex.byOwnerId.get(athlete.id) || [];
+    for (const w of byOwner) linkedMap.set(w.id, w);
+    const athleteCpf = (athlete.cpf || '').replace(/\D/g, '');
+    if (athleteCpf) {
+      const byCpf = linkedWeaponsIndex.byCpf.get(athleteCpf) || [];
+      for (const w of byCpf) linkedMap.set(w.id, w);
+    }
+
+    const linkedWeapons = Array.from(linkedMap.values());
+    if (linkedWeapons.length === 0) return [];
+
+    const countByWeaponId = new Map<string, number>();
+    const weaponIdByCode = new Map<string, string>();
+    for (const w of linkedWeapons) {
+      countByWeaponId.set(w.id, 0);
+      const codes = [w.sigmaNumber, w.weaponNumber, w.serialNumber]
+        .map(normalizeWeaponCode)
+        .filter(Boolean);
+      for (const code of codes) {
+        if (!weaponIdByCode.has(code)) {
+          weaponIdByCode.set(code, w.id);
+        }
+      }
+    }
+
+    for (const act of activities) {
+      if (act.weaponId && countByWeaponId.has(act.weaponId)) {
+        countByWeaponId.set(act.weaponId, (countByWeaponId.get(act.weaponId) || 0) + 1);
+        continue;
+      }
+      // Fallback para registros legados sem weaponId compatível, desde que arma própria
+      if (act.weaponOwnerText === 'Própria') {
+        const actCodes = [act.sigma, act.weaponNumber].map(normalizeWeaponCode).filter(Boolean);
+        let matchedId: string | undefined;
+        for (const code of actCodes) {
+          matchedId = weaponIdByCode.get(code);
+          if (matchedId) break;
+        }
+        if (matchedId) {
+          countByWeaponId.set(matchedId, (countByWeaponId.get(matchedId) || 0) + 1);
+        }
+      }
+    }
+
+    return linkedWeapons
+      .map(w => {
+        const count = countByWeaponId.get(w.id) || 0;
+        const missing = Math.max(0, MIN_HABITUALITIES_PER_WEAPON - count);
+        return {
+          weaponId: w.id,
+          model: w.model || 'Modelo N/I',
+          manufacturer: w.manufacturer || '',
+          caliber: w.caliber || 'N/A',
+          serial: resolveWeaponSerial(w),
+          sigma: (w.sigmaNumber || '').trim() || 'N/A',
+          count,
+          missing,
+          isPending: count < MIN_HABITUALITIES_PER_WEAPON,
+        };
+      })
+      .sort((a, b) => {
+        if (a.isPending !== b.isPending) return a.isPending ? -1 : 1;
+        if (a.count !== b.count) return a.count - b.count;
+        return a.model.localeCompare(b.model);
+      });
+  };
+
+  // Pre-calculate habitualities and per-weapon compliance for all club athletes
   const startD = useMemo(() => new Date(`${startDate}T00:00:00`), [startDate]);
   const endD = useMemo(() => new Date(`${endDate}T23:59:59`), [endDate]);
 
-  const globalData = useMemo(() => {
+  const evaluatedClubAthletes = useMemo(() => {
     return clubAthletes.map(athlete => {
       const activities = computeAthleteHabitualities(athlete, startD, endD);
-      return { athlete, activities };
-    }).filter(entry => {
+      const weaponSummaries = computeWeaponSummaries(athlete, activities);
+      const pendingWeaponsCount = weaponSummaries.filter(w => w.isPending).length;
+      return { athlete, activities, weaponSummaries, pendingWeaponsCount };
+    });
+  }, [clubAthletes, startD, endD, loadedTrainings, registrations, stageScores, stages, championships, weapons, modalities, linkedWeaponsIndex]);
+
+  const athletesWithPendingWeaponsCount = useMemo(() => {
+    return evaluatedClubAthletes.filter(entry => entry.pendingWeaponsCount > 0).length;
+  }, [evaluatedClubAthletes]);
+
+  const globalData = useMemo(() => {
+    return evaluatedClubAthletes.filter(entry => {
+      if (onlyPendingWeapons) return entry.pendingWeaponsCount > 0;
       if (onlyWithActivities) return entry.activities.length > 0;
       if (onlyWithoutActivities) return entry.activities.length === 0;
       return true;
     });
-  }, [clubAthletes, startD, endD, onlyWithActivities, onlyWithoutActivities, loadedTrainings, registrations, stageScores, stages, championships, weapons, modalities]);
+  }, [evaluatedClubAthletes, onlyPendingWeapons, onlyWithActivities, onlyWithoutActivities]);
+
+  const totalPendingWeaponsInView = useMemo(() => {
+    return globalData.reduce((acc, curr) => acc + curr.pendingWeaponsCount, 0);
+  }, [globalData]);
 
   // Format extensive date
   const formatExtensiveDate = (dStr?: string) => {
@@ -433,6 +566,44 @@ export default function ClubReportsViewer({
     if (!singleAthlete) return [];
     return computeAthleteHabitualities(singleAthlete, startD, endD);
   }, [singleAthlete, startD, endD, loadedTrainings, registrations, stageScores, stages, championships, weapons, modalities]);
+
+  const singleAthleteWeaponSummaries = useMemo(() => {
+    if (!singleAthlete) return [];
+    return computeWeaponSummaries(singleAthlete, singleAthleteActivities);
+  }, [singleAthlete, singleAthleteActivities, linkedWeaponsIndex]);
+
+  const buildPendingNotificationMessage = (athlete: User, pendingWeapons: WeaponHabitualitySummary[]) => {
+    const periodStr = `${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}`;
+    const weaponsLines = pendingWeapons.map(w => {
+      const title = `${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber})`;
+      const idPart = w.sigma && w.sigma !== 'N/A' ? `Série: ${w.serial} | SIGMA: ${w.sigma}` : `Série: ${w.serial}`;
+      return `• ${title} — ${idPart}: ${w.count}/${MIN_HABITUALITIES_PER_WEAPON} habitualidade(s) (faltam ${w.missing})`;
+    }).join('\n');
+
+    return [
+      `Olá, ${athlete.fullName}! Tudo bem?`,
+      `Aqui é do ${clubFantasy || clubName}.`,
+      '',
+      `No período de ${periodStr}, identificamos arma(s) vinculada(s) ao seu cadastro com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades registradas (mínimo anual exigido pelo Exército Brasileiro):`,
+      '',
+      weaponsLines,
+      '',
+      'Agende seus treinamentos ou competições no estande para manter sua regularidade em dia!'
+    ].join('\n');
+  };
+
+  const handleCopyNotification = async (athlete: User, pendingWeapons: WeaponHabitualitySummary[]) => {
+    const text = buildPendingNotificationMessage(athlete, pendingWeapons);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAthleteId(athlete.id);
+      setTimeout(() => {
+        setCopiedAthleteId(prev => (prev === athlete.id ? null : prev));
+      }, 2200);
+    } catch {
+      alert(text);
+    }
+  };
 
   const totalClubActivities = useMemo(() => {
     return globalData.reduce((acc, curr) => acc + curr.activities.length, 0);
@@ -668,6 +839,13 @@ export default function ClubReportsViewer({
   // Direct Excel Export Handlers
   const handleExportSummaryExcel = () => {
     if (globalData.length === 0) return;
+    const filterLabel = onlyPendingWeapons
+      ? `Armas vinculadas com menos de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`
+      : onlyWithActivities
+        ? 'Apenas com habitualidades'
+        : onlyWithoutActivities
+          ? 'Apenas sem habitualidade'
+          : undefined;
     exportClubHabitualitiesSummaryToExcel({
       club: {
         name: clubName,
@@ -678,7 +856,8 @@ export default function ClubReportsViewer({
       },
       startDate,
       endDate,
-      globalData
+      globalData,
+      filterLabel
     });
   };
 
@@ -821,7 +1000,7 @@ export default function ClubReportsViewer({
             </div>
           </div>
           {activeTab === 'global_habitualidade' && (
-            <div className="flex flex-col gap-1.5 pb-1">
+            <div className="flex flex-col gap-1.5 pb-0.5">
               <label className="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer font-medium select-none">
                 <input
                   type="checkbox"
@@ -829,7 +1008,10 @@ export default function ClubReportsViewer({
                   onChange={e => {
                     const checked = e.target.checked;
                     setOnlyWithActivities(checked);
-                    if (checked) setOnlyWithoutActivities(false);
+                    if (checked) {
+                      setOnlyWithoutActivities(false);
+                      setOnlyPendingWeapons(false);
+                    }
                   }}
                   className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
                 />
@@ -842,11 +1024,40 @@ export default function ClubReportsViewer({
                   onChange={e => {
                     const checked = e.target.checked;
                     setOnlyWithoutActivities(checked);
-                    if (checked) setOnlyWithActivities(false);
+                    if (checked) {
+                      setOnlyWithActivities(false);
+                      setOnlyPendingWeapons(false);
+                    }
                   }}
                   className="rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
                 />
                 Apenas sem habitualidade
+              </label>
+              <label
+                className={`flex items-center gap-1.5 text-xs cursor-pointer font-semibold select-none ${
+                  onlyPendingWeapons ? 'text-amber-800' : 'text-slate-700'
+                }`}
+                title="Filtra atletas que possuem ao menos uma arma vinculada com menos de 8 habitualidades válidas no período"
+              >
+                <input
+                  type="checkbox"
+                  checked={onlyPendingWeapons}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setOnlyPendingWeapons(checked);
+                    if (checked) {
+                      setOnlyWithActivities(false);
+                      setOnlyWithoutActivities(false);
+                    }
+                  }}
+                  className="rounded text-amber-600 focus:ring-amber-500 cursor-pointer"
+                />
+                <span>Armas c/ menos de {MIN_HABITUALITIES_PER_WEAPON} habitualidades</span>
+                {athletesWithPendingWeaponsCount > 0 && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 leading-none">
+                    {athletesWithPendingWeaponsCount}
+                  </span>
+                )}
               </label>
             </div>
           )}
@@ -908,58 +1119,202 @@ export default function ClubReportsViewer({
             </div>
           </div>
 
+          {/* Contextual Banner when filtering by pending weapons (< 8 per weapon) */}
+          {onlyPendingWeapons && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-900 leading-relaxed">
+                  <span className="font-bold">
+                    {globalData.length} atleta(s) com pendência de habitualidade por arma
+                  </span>{' '}
+                  ({totalPendingWeaponsInView} arma(s) vinculada(s) abaixo de {MIN_HABITUALITIES_PER_WEAPON} registros entre{' '}
+                  <span className="font-semibold">{startDate.split('-').reverse().join('/')}</span> e{' '}
+                  <span className="font-semibold">{endDate.split('-').reverse().join('/')}</span>). Atletas sem armas vinculadas não entram neste filtro.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOnlyPendingWeapons(false)}
+                className="text-[11px] font-bold text-amber-800 hover:text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg transition cursor-pointer shrink-0 self-start sm:self-center"
+              >
+                Limpar filtro
+              </button>
+            </div>
+          )}
+
           {/* Athletes List Summary Table */}
-          <div className="border border-slate-200 rounded-xl overflow-hidden">
+          <div className="border border-slate-200 rounded-xl overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[260px]">
             <table className="w-full border-collapse text-left text-xs">
-              <thead>
+              <thead className="sticky top-0 z-10 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-2.5 px-3">Atleta</th>
                   <th className="py-2.5 px-3">CPF</th>
                   <th className="py-2.5 px-3">CR</th>
+                  <th className="py-2.5 px-3">Armas Vinculadas</th>
                   <th className="py-2.5 px-3 text-center">Habitualidades</th>
                   <th className="py-2.5 px-3">Status</th>
                   <th className="py-2.5 px-3 text-right">Ação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {globalData.map(({ athlete, activities }) => (
-                  <tr key={athlete.id} className="hover:bg-slate-50/70 transition">
-                    <td className="py-2.5 px-3 font-bold text-slate-900">{athlete.fullName}</td>
-                    <td className="py-2.5 px-3 font-mono text-[11px]">{athlete.cpf || '—'}</td>
-                    <td className="py-2.5 px-3 font-mono text-[11px]">{athlete.crNumber || '—'}</td>
-                    <td className="py-2.5 px-3 text-center font-bold text-blue-700 font-mono">{activities.length}</td>
-                    <td className="py-2.5 px-3">
-                      {activities.length >= 8 ? (
-                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                          Regular (8+ freq.)
-                        </span>
-                      ) : activities.length > 0 ? (
-                        <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
-                          {activities.length} freq.
-                        </span>
-                      ) : (
-                        <span className="text-[10px] font-semibold text-slate-400">Sem registros</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedAthleteId(athlete.id);
-                          setActiveTab('individual');
-                        }}
-                        className="text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
-                        title="Abrir Declaração Individual deste atleta"
-                      >
-                        <FileText className="w-3 h-3" />
-                        Declaração
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {globalData.map(({ athlete, activities, weaponSummaries, pendingWeaponsCount }) => {
+                  const pendingWeapons = weaponSummaries.filter(w => w.isPending);
+                  const showWeaponDetails = onlyPendingWeapons || Boolean(expandedWeaponRows[athlete.id]);
+                  const rawPhone = athlete.cellPhone || athlete.phone || '';
+                  const waPhone = formatWhatsAppPhone(rawPhone);
+                  const waHref = waPhone && pendingWeapons.length > 0
+                    ? `https://wa.me/${waPhone}?text=${encodeURIComponent(buildPendingNotificationMessage(athlete, pendingWeapons))}`
+                    : null;
+
+                  return (
+                    <tr key={athlete.id} className="hover:bg-slate-50/70 transition align-top">
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-slate-900">{athlete.fullName}</div>
+                        {onlyPendingWeapons && rawPhone && (
+                          <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                            Tel: {rawPhone}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap">{athlete.cpf || '—'}</td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap">{athlete.crNumber || '—'}</td>
+                      <td className="py-2.5 px-3">
+                        {weaponSummaries.length === 0 ? (
+                          <span className="text-[10px] text-slate-400">Nenhuma</span>
+                        ) : showWeaponDetails ? (
+                          <div className="space-y-1 min-w-[230px]">
+                            {weaponSummaries.map(w => (
+                              <div
+                                key={w.weaponId}
+                                className={`text-[10.5px] px-2 py-1 rounded-md border flex items-center justify-between gap-2 ${
+                                  w.isPending
+                                    ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                                    : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                                }`}
+                              >
+                                <span className="truncate" title={`${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber}) • Série: ${w.serial} • SIGMA: ${w.sigma}`}>
+                                  <strong className="font-semibold">{w.model}</strong>{' '}
+                                  <span className="text-[10px] opacity-80">({w.caliber}) • {w.serial}</span>
+                                </span>
+                                <span
+                                  className={`font-mono font-bold text-[10px] shrink-0 whitespace-nowrap ${
+                                    w.isPending ? 'text-amber-700' : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {w.count}/{MIN_HABITUALITIES_PER_WEAPON}
+                                  {w.isPending ? ` (faltam ${w.missing})` : ' ✓'}
+                                </span>
+                              </div>
+                            ))}
+                            {!onlyPendingWeapons && (
+                              <button
+                                type="button"
+                                onClick={() => setExpandedWeaponRows(prev => ({ ...prev, [athlete.id]: false }))}
+                                className="text-[10px] font-semibold text-slate-500 hover:text-slate-700 cursor-pointer"
+                              >
+                                Ocultar armas
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedWeaponRows(prev => ({ ...prev, [athlete.id]: true }))}
+                            className="inline-flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-700 hover:text-blue-700 cursor-pointer text-left"
+                            title={weaponSummaries.map(w => `${w.model} (${w.caliber}) [${w.serial}]: ${w.count}/${MIN_HABITUALITIES_PER_WEAPON}`).join('\n')}
+                          >
+                            <span>{weaponSummaries.length} arma{weaponSummaries.length > 1 ? 's' : ''}</span>
+                            {pendingWeaponsCount > 0 ? (
+                              <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                {pendingWeaponsCount} &lt; {MIN_HABITUALITIES_PER_WEAPON}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                                OK
+                              </span>
+                            )}
+                          </button>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-bold text-blue-700 font-mono">{activities.length}</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        {weaponSummaries.length > 0 && pendingWeaponsCount > 0 ? (
+                          <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded inline-flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-amber-600" />
+                            Pendente ({pendingWeaponsCount}/{weaponSummaries.length} &lt; {MIN_HABITUALITIES_PER_WEAPON})
+                          </span>
+                        ) : weaponSummaries.length > 0 ? (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                            Regular (todas {MIN_HABITUALITIES_PER_WEAPON}+)
+                          </span>
+                        ) : activities.length >= MIN_HABITUALITIES_PER_WEAPON ? (
+                          <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                            Regular ({MIN_HABITUALITIES_PER_WEAPON}+ freq.)
+                          </span>
+                        ) : activities.length > 0 ? (
+                          <span className="text-[10px] font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                            {activities.length} freq.
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-slate-400">Sem registros</span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {pendingWeapons.length > 0 && (
+                            waHref ? (
+                              <a
+                                href={waHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                title={`Enviar aviso via WhatsApp (${rawPhone}) listando as armas abaixo de ${MIN_HABITUALITIES_PER_WEAPON} habitualidades`}
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                Notificar
+                              </a>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleCopyNotification(athlete, pendingWeapons)}
+                                className="text-[11px] font-bold text-amber-800 hover:text-amber-950 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                                title="Atleta sem telefone cadastrado — clique para copiar a mensagem de notificação"
+                              >
+                                {copiedAthleteId === athlete.id ? (
+                                  <>
+                                    <Check className="w-3 h-3" />
+                                    Copiado
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    Copiar aviso
+                                  </>
+                                )}
+                              </button>
+                            )
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAthleteId(athlete.id);
+                              setActiveTab('individual');
+                            }}
+                            className="text-[11px] font-bold text-blue-700 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2 py-1 rounded-lg transition inline-flex items-center gap-1 cursor-pointer"
+                            title="Abrir Declaração Individual deste atleta"
+                          >
+                            <FileText className="w-3 h-3" />
+                            Declaração
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
                 {globalData.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-xs text-slate-400">
+                    <td colSpan={7} className="py-6 text-center text-xs text-slate-400">
                       Nenhum atleta encontrado com os filtros aplicados.
                     </td>
                   </tr>
@@ -1161,13 +1516,51 @@ export default function ClubReportsViewer({
               </div>
 
               {declarationType === 'habitualidade' ? (
-                <div className="text-xs text-slate-600">
-                  <p className="font-semibold text-slate-800">
-                    {singleAthleteActivities.length} habitualidade(s) registrada(s) no período selecionado ({startDate.split('-').reverse().join('/')} a {endDate.split('-').reverse().join('/')}).
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    O documento gerado segue estritamente o cabeçalho oficial do Decreto nº 11.615/2023 com a tabela de comprovações.
-                  </p>
+                <div className="text-xs text-slate-600 space-y-3">
+                  <div>
+                    <p className="font-semibold text-slate-800">
+                      {singleAthleteActivities.length} habitualidade(s) registrada(s) no período selecionado ({startDate.split('-').reverse().join('/')} a {endDate.split('-').reverse().join('/')}).
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      O documento gerado segue estritamente o cabeçalho oficial do Decreto nº 11.615/2023 com a tabela de comprovações.
+                    </p>
+                  </div>
+                  {singleAthleteWeaponSummaries.length > 0 && (
+                    <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2">
+                      <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wide">
+                        Regularidade por Arma Vinculada (Mínimo {MIN_HABITUALITIES_PER_WEAPON} no período)
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {singleAthleteWeaponSummaries.map(w => (
+                          <div
+                            key={w.weaponId}
+                            className={`text-[11px] px-2.5 py-2 rounded-lg border flex items-center justify-between gap-2 ${
+                              w.isPending
+                                ? 'bg-amber-50/90 border-amber-200 text-amber-950'
+                                : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold truncate">
+                                {w.manufacturer ? `${w.manufacturer} ` : ''}{w.model} ({w.caliber})
+                              </div>
+                              <div className="text-[10px] font-mono opacity-80 truncate">
+                                Série: {w.serial}{w.sigma !== 'N/A' ? ` • SIGMA: ${w.sigma}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`font-mono font-bold text-[10.5px] shrink-0 whitespace-nowrap ${
+                                w.isPending ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              {w.count}/{MIN_HABITUALITIES_PER_WEAPON}
+                              {w.isPending ? ` (faltam ${w.missing})` : ' ✓'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="text-xs text-slate-600 leading-relaxed">

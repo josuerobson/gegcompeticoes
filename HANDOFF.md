@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(ammo,finance): munições por clube livre de calibre sem saldo negativo e baixa manual no financeiro master` |
-| Data/hora | 2026-12-05T11:00:00-03:00 |
+| Mensagem | `feat(reports): filtro de atletas com armas vinculadas abaixo de 8 habitualidades no periodo e notificacao` |
+| Data/hora | 2026-12-07T09:16:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Filtro de Armas Vinculadas com Menos de 8 Habitualidades por Arma em Relatórios e Declarações (`ClubReportsViewer.tsx`, `src/utils/habitualitiesExport.ts`)**:
+  - **Solicitação do Usuário**: Adicionar um filtro simplificado na tela `Relatórios e Declarações` (entre datas) para localizar todos os atletas que possuem armas vinculadas com menos de 8 registros de habitualidades por arma no período filtrado (exigência anual do Exército Brasileiro), permitindo ao gestor identificar e notificar os atletas pendentes.
+  - **Solução Implementada**:
+    1. **Cálculo por Arma Vinculada (`ClubReportsViewer.tsx`)**: Indexação O(1) das armas vinculadas aos atletas (`ownerType !== 'pendente' && ownerType !== 'clube'`, via `ownerId` ou CPF normalizado — mesma regra de `isWeaponLinkedToAthlete`). Cada atividade válida em `computeAthleteHabitualities` agora preserva `weaponId`, contabilizando as habitualidades do período por arma (com fallback por Série/SIGMA apenas para registros próprios legados). Atletas sem armas vinculadas são excluídos do filtro; atletas com múltiplas armas entram assim que qualquer arma vinculada possuir `< 8` registros (mesmo que o total somado de habitualidades seja >= 8 ou inclua armas do clube).
+    2. **Filtro Simplificado & Tabela Acionável (`ClubReportsViewer.tsx`)**: Adicionado checkbox mutuamente exclusivo `Armas c/ menos de 8 habitualidades` (com badge de contagem ao vivo) diretamente junto aos filtros `Apenas com habitualidades` e `Apenas sem habitualidade`. Adicionada a coluna `Armas Vinculadas` (com detalhamento automático de `X/8 (faltam Y)` por arma quando o filtro está ativo e expansível em 1 clique fora do filtro), ajuste da coluna `Status` para refletir pendência por arma (`Pendente (X/Y < 8)` vs `Regular (todas 8+)`), resumo por arma na aba `Declaração Individual`, e botão direto `Notificar` (abre WhatsApp com mensagem pré-preenchida listando as armas pendentes e quantidades faltantes, ou `Copiar aviso` caso o atleta não tenha telefone cadastrado).
+    3. **Exportação Excel Resumo (`src/utils/habitualitiesExport.ts`)**: Atualizada `exportClubHabitualitiesSummaryToExcel` com colunas de `Telefone / WhatsApp`, `Armas Vinculadas`, `Armas < 8 Hab.` e `Detalhamento por Arma (Período)` e identificação do filtro aplicado no cabeçalho da planilha.
+  - **O que NÃO fazer no futuro**: Nunca avaliar regularidade de armas vinculadas apenas pelo total agregado `activities.length >= 8` (pois o atleta pode ter 10 habitualidades numa arma ou com arma do clube e 0 em outra arma vinculada), nem incluir armas de `ownerType === 'clube'` ou `'pendente'` na contagem de pendências do atleta.
 
 - **Munições em Gerenciamento Clube (Multi-clube), Atribuição Livre de Calibre, Saldo Mínimo 0 e Baixa Manual no Financeiro Master (`src/db.ts`, `server.ts`, `src/types.ts`, `AdminPanel.tsx`, `MemberProfile.tsx`, `CheckoutActivityModal.tsx`, `ManualPaymentSettlementModal.tsx`, `FranchiseReports.tsx`, `FranchiseFinancialReport.tsx`)**:
   - **Solicitações do Usuário (4 itens)**:

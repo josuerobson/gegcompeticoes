@@ -12,6 +12,7 @@ export interface HabitualityItemExport {
   modality: string;
   stageNum?: number;
   score: number | string;
+  weaponId?: string;
   weaponClass: string;
   model: string;
   weaponNumber: string;
@@ -24,9 +25,23 @@ export interface HabitualityItemExport {
   ammoOwnerText: string;
 }
 
+export interface WeaponHabitualitySummary {
+  weaponId: string;
+  model: string;
+  manufacturer: string;
+  caliber: string;
+  serial: string;
+  sigma: string;
+  count: number;
+  missing: number;
+  isPending: boolean;
+}
+
 export interface GlobalHabitualityAthlete {
   athlete: User;
   activities: HabitualityItemExport[];
+  weaponSummaries?: WeaponHabitualitySummary[];
+  pendingWeaponsCount?: number;
 }
 
 export interface ClubExportInfo {
@@ -141,23 +156,35 @@ function wrapExcelHtml(title: string, content: string): string {
 }
 
 /**
- * Exporta o resumo consolidado de atletas do clube (Atleta, CPF, CR, Total de Habitualidades, Status)
+ * Exporta o resumo consolidado de atletas do clube (Atleta, CPF, CR, Telefone, Armas Vinculadas, Habitualidades, Status)
  */
 export function exportClubHabitualitiesSummaryToExcel(params: {
   club: ClubExportInfo;
   startDate: string;
   endDate: string;
   globalData: GlobalHabitualityAthlete[];
+  filterLabel?: string;
 }) {
-  const { club, startDate, endDate, globalData } = params;
+  const { club, startDate, endDate, globalData, filterLabel } = params;
   const now = new Date().toLocaleString('pt-BR');
   const periodStr = `${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}`;
   const totalActivities = globalData.reduce((acc, curr) => acc + curr.activities.length, 0);
 
-  const headers = ['Nº', 'Atleta', 'CPF', 'CR', 'Habitualidades', 'Situação Regularidade'];
+  const headers = [
+    'Nº',
+    'Atleta',
+    'CPF',
+    'CR',
+    'Telefone / WhatsApp',
+    'Armas Vinculadas',
+    'Armas < 8 Hab.',
+    'Habitualidades',
+    'Situação Regularidade',
+    'Detalhamento por Arma (Período)'
+  ];
 
   const headerCells = headers
-    .map(h => `<th style="background-color:#1e3a8a;color:#ffffff;font-weight:bold;padding:8px 10px;border:1px solid #94a3b8;text-align:center;font-size:11px;">${h}</th>`)
+    .map(h => `<th style="background-color:#1e3a8a;color:#ffffff;font-weight:bold;padding:8px 10px;border:1px solid #94a3b8;text-align:center;font-size:11px;white-space:nowrap;">${h}</th>`)
     .join('');
 
   const sortedGlobalData = [...globalData].sort((a, b) =>
@@ -167,35 +194,63 @@ export function exportClubHabitualitiesSummaryToExcel(params: {
   const rowCells = sortedGlobalData
     .map((item, idx) => {
       const bg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
-      const statusText = item.activities.length >= 8
-        ? 'Regular (8+ freq.)'
-        : item.activities.length > 0
-          ? `${item.activities.length} freq.`
-          : 'Sem registros';
-      const statusColor = item.activities.length >= 8
-        ? 'color:#047857;font-weight:bold;'
-        : item.activities.length > 0
-          ? 'color:#1d4ed8;font-weight:bold;'
-          : 'color:#94a3b8;';
+      const summaries = item.weaponSummaries || [];
+      const pendingCount = item.pendingWeaponsCount ?? summaries.filter(w => w.isPending).length;
+      const hasLinked = summaries.length > 0;
+      const phoneText = item.athlete.cellPhone || item.athlete.phone || '—';
+
+      let statusText: string;
+      let statusColor: string;
+      if (hasLinked && pendingCount > 0) {
+        statusText = `Pendente (${pendingCount}/${summaries.length} arma${summaries.length > 1 ? 's' : ''} < 8)`;
+        statusColor = 'color:#b45309;font-weight:bold;';
+      } else if (hasLinked) {
+        statusText = 'Regular (todas armas 8+)';
+        statusColor = 'color:#047857;font-weight:bold;';
+      } else if (item.activities.length >= 8) {
+        statusText = 'Regular (8+ freq.)';
+        statusColor = 'color:#047857;font-weight:bold;';
+      } else if (item.activities.length > 0) {
+        statusText = `${item.activities.length} freq.`;
+        statusColor = 'color:#1d4ed8;font-weight:bold;';
+      } else {
+        statusText = 'Sem registros';
+        statusColor = 'color:#94a3b8;';
+      }
+
+      const weaponsDetailText = hasLinked
+        ? summaries
+            .map(w => {
+              const label = `${w.manufacturer ? `${w.manufacturer} ` : ''}${w.model} (${w.caliber}) [Série: ${w.serial}]`;
+              return w.isPending
+                ? `${label}: ${w.count}/8 (faltam ${w.missing})`
+                : `${label}: ${w.count}/8 (OK)`;
+            })
+            .join(' | ')
+        : 'Sem armas vinculadas';
 
       return `<tr>
         <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:10px;font-weight:bold;">${idx + 1}</td>
         <td style="padding:6px 10px;border:1px solid #cbd5e1;text-align:left;background-color:${bg};font-size:11px;font-weight:bold;color:#0f172a;">${item.athlete.fullName || '—'}</td>
         <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:10.5px;font-family:monospace;">${item.athlete.cpf || '—'}</td>
         <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:10.5px;font-family:monospace;">${item.athlete.crNumber || '—'}</td>
+        <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:10.5px;font-family:monospace;">${phoneText}</td>
+        <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:11px;font-weight:bold;color:#334155;">${summaries.length}</td>
+        <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:11px;font-weight:bold;color:${pendingCount > 0 ? '#b45309' : '#047857'};">${pendingCount}</td>
         <td style="padding:6px 8px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:11px;font-weight:bold;color:#1e40af;">${item.activities.length}</td>
         <td style="padding:6px 10px;border:1px solid #cbd5e1;text-align:center;background-color:${bg};font-size:10.5px;${statusColor}">${statusText}</td>
+        <td style="padding:6px 10px;border:1px solid #cbd5e1;text-align:left;background-color:${bg};font-size:10px;color:#334155;">${weaponsDetailText}</td>
       </tr>`;
     })
     .join('');
 
   const content = `
     <table style="margin-bottom:14px;">
-      <tr><td colspan="6" style="font-size:16px;font-weight:bold;color:#1e3a8a;">G&G Competições — Relatório Consolidado de Habitualidades do Clube</td></tr>
-      <tr><td colspan="6" style="font-size:13px;font-weight:bold;color:#0f172a;">${club.name} ${club.fantasyName ? `(${club.fantasyName})` : ''}</td></tr>
-      <tr><td colspan="6" style="font-size:11px;color:#334155;">CR: ${club.crNumber || 'N/A'} • CNPJ: ${club.cnpj || 'N/A'}${club.cityState ? ` • ${club.cityState}` : ''}</td></tr>
-      <tr><td colspan="6" style="font-size:11px;color:#475569;">Período: ${periodStr} • Total de Atletas: ${globalData.length} • Total de Habitualidades Válidas: ${totalActivities}</td></tr>
-      <tr><td colspan="6" style="font-size:10px;color:#64748b;font-style:italic;">Emitido em: ${now}</td></tr>
+      <tr><td colspan="${headers.length}" style="font-size:16px;font-weight:bold;color:#1e3a8a;">G&G Competições — Relatório Consolidado de Habitualidades do Clube</td></tr>
+      <tr><td colspan="${headers.length}" style="font-size:13px;font-weight:bold;color:#0f172a;">${club.name} ${club.fantasyName ? `(${club.fantasyName})` : ''}</td></tr>
+      <tr><td colspan="${headers.length}" style="font-size:11px;color:#334155;">CR: ${club.crNumber || 'N/A'} • CNPJ: ${club.cnpj || 'N/A'}${club.cityState ? ` • ${club.cityState}` : ''}</td></tr>
+      <tr><td colspan="${headers.length}" style="font-size:11px;color:#475569;">Período: ${periodStr}${filterLabel ? ` • Filtro: ${filterLabel}` : ''} • Total de Atletas: ${globalData.length} • Total de Habitualidades Válidas: ${totalActivities}</td></tr>
+      <tr><td colspan="${headers.length}" style="font-size:10px;color:#64748b;font-style:italic;">Emitido em: ${now}</td></tr>
     </table>
 
     <table>
