@@ -686,6 +686,8 @@ export interface AmmoAthleteBalance {
   clubName?: string;
   caliber: string;
   balance: number;
+  totalAllocated?: number;
+  totalConsumed?: number;
   updatedAt?: string;
 }
 

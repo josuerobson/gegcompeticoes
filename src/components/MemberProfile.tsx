@@ -559,8 +559,14 @@ export default function MemberProfile({
   const fetchAthleteAmmoBalances = useCallback(async () => {
     if (!selectedUser?.id) return;
     try {
-      const authHeaders = currentUser ? { 'x-user-id': currentUser.id } : {};
-      const res = await fetch(`/api/ammo/athlete-balances/${selectedUser.id}`, { headers: authHeaders });
+      const token = typeof window !== 'undefined' ? localStorage.getItem('gg_token') : null;
+      const authHeaders: Record<string, string> = {};
+      if (token) authHeaders['Authorization'] = `Bearer ${token}`;
+      if (currentUser) authHeaders['x-user-id'] = currentUser.id;
+      const res = await fetch(`/api/ammo/athlete-balances/${selectedUser.id}`, {
+        headers: authHeaders,
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = await res.json();
         setAthleteAmmoBalances(data.balances || []);
@@ -572,11 +578,19 @@ export default function MemberProfile({
 
   useEffect(() => {
     fetchAthleteAmmoBalances();
-  }, [fetchAthleteAmmoBalances]);
+  }, [fetchAthleteAmmoBalances, profileTab, registrations.length]);
 
   const totalClubAmmo = useMemo(() => {
     const rawSum = athleteAmmoBalances.reduce((sum, b) => sum + (Number(b.balance) || 0), 0);
     return Math.max(0, rawSum);
+  }, [athleteAmmoBalances]);
+
+  const totalAllocatedClubAmmo = useMemo(() => {
+    return athleteAmmoBalances.reduce((sum, b) => sum + (Number(b.totalAllocated) || 0), 0);
+  }, [athleteAmmoBalances]);
+
+  const totalConsumedClubAmmo = useMemo(() => {
+    return athleteAmmoBalances.reduce((sum, b) => sum + (Number(b.totalConsumed) || 0), 0);
   }, [athleteAmmoBalances]);
 
   const [savedSection, setSavedSection] = useState<string | null>(null);
@@ -2697,13 +2711,21 @@ export default function MemberProfile({
                   </div>
 
                   {/* Saldo de Munições */}
-                  <div className="flex justify-between items-center bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-slate-800">
-                    <span className="text-slate-450 font-sans text-[11px]">
-                      Saldo de Munições
-                    </span>
-                    <span className="font-bold font-mono text-slate-800">
-                      {Math.max(0, totalClubAmmo)} un
-                    </span>
+                  <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-100 text-slate-800 space-y-1">
+                    <div className="flex justify-between items-center">
+                      <span className="text-slate-450 font-sans text-[11px]">
+                        Saldo de Munições
+                      </span>
+                      <span className="font-bold font-mono text-slate-800">
+                        {Math.max(0, totalClubAmmo)} un
+                      </span>
+                    </div>
+                    {totalAllocatedClubAmmo > 0 && totalConsumedClubAmmo > 0 && (
+                      <div className="flex justify-between items-center text-[10px] text-slate-500 font-mono border-t border-slate-200/70 pt-1">
+                        <span>Lançado: {totalAllocatedClubAmmo} un</span>
+                        <span>Usado (desde 01/10): -{totalConsumedClubAmmo} un</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Guia de Trânsito do Atleta */}
@@ -4321,7 +4343,7 @@ export default function MemberProfile({
               </div>
 
               {/* Saldo de Munições Alocadas pelo Clube */}
-              {totalClubAmmo > 0 && (
+              {(totalClubAmmo > 0 || totalAllocatedClubAmmo > 0) && (
                 <div className="p-4 rounded-2xl space-y-2 border bg-blue-50/70 border-blue-200">
                   <div className="flex items-center gap-2">
                     <Disc className="w-4 h-4 text-blue-600" />
@@ -4330,15 +4352,20 @@ export default function MemberProfile({
                     </h5>
                   </div>
                   <p className="text-[11px] text-blue-700">
-                    Munições alocadas pelo clube podem ser utilizadas em qualquer calibre. Ao registrar um treino ou competição utilizando munição do clube, a quantidade de tiros é abatida automaticamente do seu saldo.
+                    Munições alocadas pelo clube podem ser utilizadas em qualquer calibre. Todas as munições do clube utilizadas em treinos e competições desde 01/10/2026 são abatidas automaticamente do seu saldo.
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1">
-                    {athleteAmmoBalances.filter(b => (Number(b.balance) || 0) > 0).map(b => (
+                    {athleteAmmoBalances.filter(b => (Number(b.balance) || 0) > 0 || (Number(b.totalAllocated) || 0) > 0).map(b => (
                       <span
                         key={b.id}
                         className="px-3 py-1 rounded-xl text-xs font-mono font-bold shadow-2xs border bg-white text-blue-900 border-blue-200"
                       >
-                        {b.clubName ? `${b.clubName}: ` : ''}{Math.max(0, b.balance)} un (qualquer calibre)
+                        {b.clubName ? `${b.clubName}: ` : ''}{Math.max(0, b.balance)} un
+                        {(Number(b.totalAllocated) || 0) > 0 && (
+                          <span className="font-normal text-[10px] text-slate-500 ml-1.5">
+                            (Lançado: {b.totalAllocated} • Usado desde 01/10: {b.totalConsumed || 0})
+                          </span>
+                        )}
                       </span>
                     ))}
                   </div>

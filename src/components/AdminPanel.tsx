@@ -8356,7 +8356,7 @@ function MunicoesManagerPanel({ currentUser, clubs, weaponLookupOptions, onAddWe
                   {editingAllocId ? 'Editar Atribuição de Munições do Clube' : 'Atribuir Munições do Clube para o Atleta'}
                 </h4>
                 <p className="text-xs text-slate-400">
-                  A atribuição é independente de calibre: aloque a quantidade desejada (ex: 100 munições) e o atleta poderá utilizá-las em treinos e competições com qualquer calibre.
+                  A atribuição é independente de calibre: aloque a quantidade desejada (ex: 100 munições) e o atleta poderá utilizá-las em treinos e competições com qualquer calibre. Todas as munições do clube utilizadas pelo atleta desde 01/10/2026 são abatidas automaticamente do saldo lançado (mínimo 0).
                 </p>
               </div>
               {editingAllocId && (

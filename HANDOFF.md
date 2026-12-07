@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(reports): incluir atletas sem habitualidade no periodo no filtro de armas abaixo de 8` |
-| Data/hora | 2026-12-07T10:12:00-03:00 |
+| Mensagem | `fix(ammo): reconciliar e abater todo consumo de munição do clube desde 01/10/2026 no saldo do perfil` |
+| Data/hora | 2026-12-07T18:38:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Abatimento Retroativo e Contínuo de Munições do Clube desde 01/10/2026 + Sincronização em Tempo Real no Perfil (`src/db.ts`, `server.ts`, `src/types.ts`, `MemberProfile.tsx`, `AdminPanel.tsx`)**:
+  - **Solicitação do Usuário**: Cliente reportou que atletas estavam utilizando munição do clube e o saldo não estava sendo baixado no perfil (ex: atleta exibindo `100 un` intactas). Solicitou que **todas as munições do clube utilizadas desde `01/10/2026`** sejam abatidas de todos os atletas aos quais for lançado saldo de munição, exibindo sempre o saldo atual no perfil.
+  - **Causa Raiz**: O controle anterior (`creditAthleteClubAmmo` / `debitAthleteClubAmmo` incrementais com piso 0) ignorava qualquer consumo ocorrido antes de o saldo ser lançado (ou antes da migração para saldo unificado independente de calibre), e `MemberProfile.tsx` buscava `/api/ammo/athlete-balances/:userId` sem `cache: 'no-store'` e sem recarregar ao trocar de aba/atualizar inscrições.
+  - **Solução Implementada**:
+    1. **Migração Retroativa Idempotente (`src/db.ts`)**: Adicionada chave `ammo_reconcile_since_2026_10_01_v1` em `settings` (mais índices aditivos `idx_ammo_athlete_allocations_user_club` e `idx_trainings_user_club`), recalculando no boot para todos os atletas com lançamentos em `ammo_athlete_allocations` o saldo `GREATEST(0, total_alocado - consumo_treinos_desde_2026_10_01 - consumo_competicoes_desde_2026_10_01)`.
+    2. **Motor Único de Recálculo (`server.ts`)**: Criada `recalculateAthleteClubAmmoBalance` com `AMMO_CONSUMPTION_CUTOFF_DATE = '2026-10-01'` e normalização de datas (`YYYY-MM-DD` e `DD/MM/YYYY`), substituindo ajustes incrementais em **todos** os pontos de escrita (`POST/PUT/DELETE /api/ammo/allocations`, `POST/DELETE /api/trainings`, `PATCH /api/trainings/:id/validate`, `validate-batch`, `datetime`, `POST /api/championships/:id/scores`, `DELETE /api/registrations/:id`) e garantindo reconciliação ao vivo em `GET /api/ammo/athlete-balances/:userId` (com `Cache-Control: no-store`) e `GET /api/members/search`.
+    3. **Frontend (`MemberProfile.tsx`, `AdminPanel.tsx`, `src/types.ts`)**: `fetchAthleteAmmoBalances` passou a enviar `Authorization: Bearer` + `cache: 'no-store'` e recarregar em mudanças de aba/inscrições; o card **Saldo de Munições** e a aba **Treinamentos** exibem o saldo atual (`MAX(0, ...)`) acompanhado do resumo `Lançado / Usado (desde 01/10)` quando houver consumo abatido.
+  - **O que NÃO fazer no futuro**: Nunca voltar a fazer soma/subtração incremental cega em `ammo_athlete_club_balances` sem reconciliar contra `ammo_athlete_allocations` menos o consumo de munição do clube desde `2026-10-01`, para evitar divergência quando o clube lança saldo após o consumo ou edita datas/registros.
 
 - **Filtro de Armas Utilizadas nas Habitualidades do Período (< 8 registros) em Relatórios e Declarações (`ClubReportsViewer.tsx`, `src/utils/habitualitiesExport.ts`)**:
   - **Refinamento Solicitado pelo Usuário**: Alterar a forma de localizar as armas para não depender apenas das armas vinculadas ao CPF do atleta — em vez disso, consultar primeiro **todas as armas utilizadas por cada atleta nas habitualidades dentro do período selecionado**, contabilizar o total de habitualidades de cada arma utilizada e, no filtro, **exibir somente as armas que não atingiram 8 registros**.

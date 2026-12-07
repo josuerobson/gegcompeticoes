@@ -773,6 +773,8 @@ export async function initDB() {
       );
       CREATE INDEX IF NOT EXISTS idx_ammo_athlete_club_balances_user ON ammo_athlete_club_balances(user_id);
       CREATE INDEX IF NOT EXISTS idx_ammo_athlete_club_balances_club ON ammo_athlete_club_balances(club_id);
+      CREATE INDEX IF NOT EXISTS idx_ammo_athlete_allocations_user_club ON ammo_athlete_allocations(user_id, club_id);
+      CREATE INDEX IF NOT EXISTS idx_trainings_user_club ON trainings(user_id, club_id);
 
       -- Additive migrations for unit of measure, unified allocations, exact ammo deductions, and club ammo type (nova vs recarga)
       ALTER TABLE ammo_invoice_items ADD COLUMN IF NOT EXISTS unit_measure TEXT DEFAULT 'un';
@@ -1750,6 +1752,108 @@ export async function initDB() {
 
       await client.query(
         `INSERT INTO settings (key, value) VALUES ('ammo_unified_club_balances_v1', '1') ON CONFLICT (key) DO NOTHING`
+      );
+    }
+
+    // Reconciliação idempotente desde 01/10/2026:
+    // Para todos os atletas aos quais foi lançado saldo de munição (ammo_athlete_allocations),
+    // recalcula o saldo atual abatendo todas as munições do clube utilizadas em treinamentos
+    // e competições desde 2026-10-01 (piso 0, sem saldo negativo).
+    const ammoReconciledOct = await client.query(
+      `SELECT value FROM settings WHERE key = 'ammo_reconcile_since_2026_10_01_v1'`
+    );
+    if (ammoReconciledOct.rows.length === 0) {
+      await client.query(`
+        UPDATE ammo_athlete_allocations aa
+        SET quantity = COALESCE((
+          SELECT SUM(aai.quantity)::int
+          FROM ammo_athlete_allocation_items aai
+          WHERE aai.allocation_id = aa.id
+        ), 0)
+        WHERE aa.quantity = 0;
+      `);
+
+      await client.query(`
+        WITH alloc_totals AS (
+          SELECT
+            aa.user_id,
+            COALESCE(NULLIF(TRIM(aa.club_id), ''), u.club_id) AS club_id,
+            COALESCE(SUM(
+              CASE WHEN aa.quantity > 0 THEN aa.quantity
+                   ELSE COALESCE((SELECT SUM(aai.quantity)::int FROM ammo_athlete_allocation_items aai WHERE aai.allocation_id = aa.id), 0)
+              END
+            ), 0)::int AS total_allocated
+          FROM ammo_athlete_allocations aa
+          JOIN users u ON u.id = aa.user_id
+          WHERE COALESCE(NULLIF(TRIM(aa.club_id), ''), u.club_id) IS NOT NULL
+            AND EXISTS (SELECT 1 FROM clubs c WHERE c.id = COALESCE(NULLIF(TRIM(aa.club_id), ''), u.club_id))
+          GROUP BY aa.user_id, COALESCE(NULLIF(TRIM(aa.club_id), ''), u.club_id)
+        ),
+        training_consumed AS (
+          SELECT
+            t.user_id,
+            COALESCE(NULLIF(TRIM(t.club_id), ''), u.club_id) AS club_id,
+            COALESCE(SUM(GREATEST(0, COALESCE(t.club_ammo_shots, 0))), 0)::int AS shots
+          FROM trainings t
+          JOIN users u ON u.id = t.user_id
+          WHERE COALESCE(t.club_ammo_shots, 0) > 0
+            AND COALESCE(t.status, 'aprovado') <> 'reprovado'
+            AND (
+              CASE
+                WHEN TRIM(COALESCE(t.date_time, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN SUBSTRING(TRIM(t.date_time) FROM 1 FOR 10)
+                WHEN TRIM(COALESCE(t.date_time, '')) ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}' THEN SUBSTRING(TRIM(t.date_time) FROM 7 FOR 4) || '-' || SUBSTRING(TRIM(t.date_time) FROM 4 FOR 2) || '-' || SUBSTRING(TRIM(t.date_time) FROM 1 FOR 2)
+                ELSE NULL
+              END
+            ) >= '2026-10-01'
+          GROUP BY t.user_id, COALESCE(NULLIF(TRIM(t.club_id), ''), u.club_id)
+        ),
+        reg_consumed AS (
+          SELECT
+            r.user_id,
+            COALESCE(NULLIF(TRIM(r.club_id), ''), u.club_id) AS club_id,
+            COALESCE(SUM(GREATEST(0, COALESCE(r.club_ammo_shots, 0))), 0)::int AS shots
+          FROM registrations r
+          JOIN users u ON u.id = r.user_id
+          LEFT JOIN stages s ON s.id = r.stage_id
+          WHERE COALESCE(r.club_ammo_shots, 0) > 0
+            AND COALESCE(r.completion_status, 'pending') <> 'absent'
+            AND COALESCE(
+              CASE
+                WHEN TRIM(COALESCE(r.data_execucao, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN SUBSTRING(TRIM(r.data_execucao) FROM 1 FOR 10)
+                WHEN TRIM(COALESCE(r.data_execucao, '')) ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}' THEN SUBSTRING(TRIM(r.data_execucao) FROM 7 FOR 4) || '-' || SUBSTRING(TRIM(r.data_execucao) FROM 4 FOR 2) || '-' || SUBSTRING(TRIM(r.data_execucao) FROM 1 FOR 2)
+                ELSE NULL
+              END,
+              CASE
+                WHEN TRIM(COALESCE(s.date, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN SUBSTRING(TRIM(s.date) FROM 1 FOR 10)
+                WHEN TRIM(COALESCE(s.date, '')) ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}' THEN SUBSTRING(TRIM(s.date) FROM 7 FOR 4) || '-' || SUBSTRING(TRIM(s.date) FROM 4 FOR 2) || '-' || SUBSTRING(TRIM(s.date) FROM 1 FOR 2)
+                ELSE NULL
+              END,
+              CASE
+                WHEN TRIM(COALESCE(r.registered_at::text, '')) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN SUBSTRING(TRIM(r.registered_at::text) FROM 1 FOR 10)
+                WHEN TRIM(COALESCE(r.registered_at::text, '')) ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}' THEN SUBSTRING(TRIM(r.registered_at::text) FROM 7 FOR 4) || '-' || SUBSTRING(TRIM(r.registered_at::text) FROM 4 FOR 2) || '-' || SUBSTRING(TRIM(r.registered_at::text) FROM 1 FOR 2)
+                ELSE NULL
+              END
+            ) >= '2026-10-01'
+          GROUP BY r.user_id, COALESCE(NULLIF(TRIM(r.club_id), ''), u.club_id)
+        )
+        INSERT INTO ammo_athlete_club_balances (id, user_id, club_id, balance, updated_at)
+        SELECT
+          'acb_' || a.user_id || '_' || a.club_id,
+          a.user_id,
+          a.club_id,
+          GREATEST(0, a.total_allocated - COALESCE(tc.shots, 0) - COALESCE(rc.shots, 0))::int,
+          NOW()
+        FROM alloc_totals a
+        LEFT JOIN training_consumed tc ON tc.user_id = a.user_id AND tc.club_id = a.club_id
+        LEFT JOIN reg_consumed rc ON rc.user_id = a.user_id AND rc.club_id = a.club_id
+        ON CONFLICT (user_id, club_id)
+        DO UPDATE SET
+          balance = EXCLUDED.balance,
+          updated_at = NOW();
+      `);
+
+      await client.query(
+        `INSERT INTO settings (key, value) VALUES ('ammo_reconcile_since_2026_10_01_v1', '1') ON CONFLICT (key) DO NOTHING`
       );
     }
 
