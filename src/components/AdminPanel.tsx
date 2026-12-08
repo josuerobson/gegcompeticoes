@@ -13,7 +13,7 @@ import { getLocalSaoPauloDateTime, getLocalSaoPauloDate, getLocalSaoPauloTime, f
 import { MercadoPagoManager } from './MercadoPagoManager';
 import { PixPaymentModal } from './PixPaymentModal';
 import ClaimWeaponModal from './ClaimWeaponModal';
-import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, filterThirdPartyWeapons, isWeaponLinkedToAthlete, matchesExactWeaponIdentifier, isWeaponClaimable } from '../utils/textSearch';
+import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, filterThirdPartyWeapons, isWeaponLinkedToAthlete, matchesExactWeaponIdentifier, isWeaponClaimable, findAutoSelectableWeapon } from '../utils/textSearch';
 import { RevenueReport, AnnuityRoster, ReceiptsStatement } from './FranchiseReports';
 import ChampionshipFinanceReport from './ChampionshipFinanceReport';
 import { PixReconciliation } from './PixReconciliation';
@@ -1737,17 +1737,57 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
     if (mode === 'individual' && (!champId || !stageId || !modalityId || !currentUser)) return;
     if (mode === 'multi' && (!multiId || !modalityId || !currentUser)) return;
 
+    const resolvedMap: Record<string, Weapon> = {};
     const selectedList = Object.entries(selectedAthletes)
       .filter(([_, data]) => (data as any).checked)
       .map(([userId, data]) => {
         const member = members.find(m => m.id === userId);
+        let weaponId = (data as any).weaponId;
+        const weaponSource = (data as any).weaponSource;
+        const rawQuery = (searchQueries[userId] || '').trim();
+
+        if (!weaponId && rawQuery && member) {
+          const athleteWeapons = clubWeapons.filter(w => isWeaponLinkedToAthlete(w, member));
+          const results = searchResults[userId] || [];
+          const isThirdParty = weaponSource === 'terceiro';
+          const filteredOwn = isThirdParty ? [] : filterSelectableWeapons(athleteWeapons, member, rawQuery).linked;
+          const extra = isThirdParty
+            ? filterThirdPartyWeapons([...clubWeapons, ...results], member, rawQuery).thirdParty
+            : results.filter(
+                w => !filteredOwn.some(fw => fw.id === w.id) &&
+                     (isWeaponLinkedToAthlete(w, member) || matchesExactWeaponIdentifier(w, rawQuery))
+              );
+          const auto = findAutoSelectableWeapon([...filteredOwn, ...extra], rawQuery, { requireExact: isThirdParty });
+          if (auto) {
+            weaponId = auto.id;
+            resolvedMap[userId] = auto;
+          }
+        }
+
         return {
           userId,
-          weaponId: (data as any).weaponId,
-          weaponSource: (data as any).weaponSource,
+          weaponId,
+          weaponSource,
           crNumber: member?.crNumber || 'N/A'
         };
       });
+
+    if (Object.keys(resolvedMap).length > 0) {
+      setSelectedAthletes(prev => {
+        const next = { ...prev };
+        for (const [uid, w] of Object.entries(resolvedMap)) {
+          if (next[uid]) next[uid] = { ...next[uid], weaponId: w.id };
+        }
+        return next;
+      });
+      setSearchQueries(prev => {
+        const next = { ...prev };
+        for (const [uid, w] of Object.entries(resolvedMap)) {
+          next[uid] = formatWeaponLabel(w);
+        }
+        return next;
+      });
+    }
 
     if (selectedList.length === 0) {
       setError('Selecione pelo menos um atleta.');
@@ -1756,7 +1796,12 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
 
     const missingWeapon = selectedList.some(item => !item.weaponId || !item.weaponSource);
     if (missingWeapon) {
-      setError('Para cada atleta marcado, selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".');
+      const hasTypedNotSelected = selectedList.some(item => !item.weaponId && (searchQueries[item.userId] || '').trim().length > 0);
+      setError(
+        hasTypedNotSelected
+          ? 'Você digitou os dados da arma, mas não clicou para selecioná-la na lista. Clique na arma desejada (e escolha Própria, Clube ou Terceiro).'
+          : 'Para cada atleta marcado, selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".'
+      );
       return;
     }
 
@@ -1822,6 +1867,15 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
       setOpenWeaponFieldId(null);
     };
 
+    const allCandidates = [...filteredOwn, ...extraResults];
+    const selectedWeaponObj = state.weaponId
+      ? ([...athleteWeapons, ...clubWeapons, ...results].find(w => w.id === state.weaponId) || null)
+      : null;
+    const autoMatchCandidate = !state.weaponId && !searching
+      ? findAutoSelectableWeapon(allCandidates, searchInput, { requireExact: isThirdParty })
+      : null;
+    const hasUnconfirmedText = !state.weaponId && searchInput.trim().length > 0;
+
     return (
       <div className="space-y-1.5">
         <div className="flex items-center gap-1">
@@ -1868,19 +1922,64 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
           </p>
         )}
         <div className="relative">
-          <input
-            type="text"
-            placeholder={
-              isThirdParty
-                ? 'Digite Nº de Série ou SIGMA exato da arma...'
-                : 'Suas armas ou Nº Série / SIGMA completo...'
-            }
-          value={searchInput}
-          onFocus={() => setOpenWeaponFieldId(member.id)}
-          onChange={e => handleSearchWeapon(member.id, e.target.value)}
-          onBlur={() => setTimeout(() => setOpenWeaponFieldId(prev => prev === member.id ? null : prev), 150)}
-          className="w-full bg-white border border-slate-200 p-2 rounded-xl text-xs text-slate-700 font-semibold outline-none focus:border-blue-400"
-        />
+          {state.weaponId ? (
+            <div className="w-full bg-emerald-50 border border-emerald-300 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-emerald-950 truncate">
+                    {selectedWeaponObj ? formatWeaponLabel(selectedWeaponObj) : (searchInput || 'Arma selecionada')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAthletes(prev => {
+                    const current = prev[member.id] || { weaponId: '', weaponSource: '' as const, checked: false };
+                    return { ...prev, [member.id]: { ...current, weaponId: '' } };
+                  });
+                  setSearchQueries(prev => ({ ...prev, [member.id]: '' }));
+                  setSearchResults(prev => ({ ...prev, [member.id]: [] }));
+                  setOpenWeaponFieldId(member.id);
+                }}
+                className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-white/80 hover:bg-white border border-emerald-200 px-2 py-0.5 rounded-lg shrink-0 cursor-pointer transition"
+              >
+                Trocar
+              </button>
+            </div>
+          ) : (
+            <input
+              type="text"
+              placeholder={
+                isThirdParty
+                  ? 'Digite Nº de Série ou SIGMA exato da arma...'
+                  : 'Suas armas ou Nº Série / SIGMA completo...'
+              }
+              value={searchInput}
+              onFocus={() => setOpenWeaponFieldId(member.id)}
+              onChange={e => handleSearchWeapon(member.id, e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (autoMatchCandidate) {
+                    selectWeapon(autoMatchCandidate, formatWeaponLabel(autoMatchCandidate));
+                  }
+                }
+              }}
+              onBlur={() => setTimeout(() => {
+                setOpenWeaponFieldId(prev => prev === member.id ? null : prev);
+                if (autoMatchCandidate) {
+                  selectWeapon(autoMatchCandidate, formatWeaponLabel(autoMatchCandidate));
+                }
+              }, 150)}
+              className={`w-full border p-2 rounded-xl text-xs text-slate-700 font-semibold outline-none transition ${
+                hasUnconfirmedText
+                  ? 'bg-amber-50/40 border-amber-400 focus:border-amber-500'
+                  : 'bg-white border-slate-200 focus:border-blue-400'
+              }`}
+            />
+          )}
         {searching && <span className="absolute right-3 top-2.5 text-[9px] text-slate-400 font-semibold">Buscando...</span>}
 
         {isOpen && (
@@ -2047,6 +2146,14 @@ function InscricaoClubePanel({ championships, stages, modalities, currentUser, m
               </div>
             )}
           </div>
+        )}
+        {hasUnconfirmedText && !isOpen && !searching && (
+          <p className="text-[10px] text-amber-700 font-bold flex items-center gap-1 mt-1 leading-tight">
+            <AlertCircle className="w-3 h-3 shrink-0" />
+            <span>
+              Arma ainda não selecionada — clique na arma na lista{autoMatchCandidate ? ' ou pressione Enter' : ''}.
+            </span>
+          </p>
         )}
         </div>
       </div>
@@ -2677,6 +2784,24 @@ function TreinamentosCompeticoesAdminPanel({
     return filterSelectableWeapons(Array.from(mergedMap.values()), selectedAthlete, trainingForm.weaponSearchQuery).all;
   }, [weapons, exactWeaponSearchResults, selectedAthlete, trainingForm.weaponSearchQuery]);
 
+  const athleteLinkedWeapons = React.useMemo(() => {
+    if (!selectedAthlete) return [];
+    return (weapons || []).filter(w => isWeaponLinkedToAthlete(w, selectedAthlete));
+  }, [weapons, selectedAthlete]);
+
+  const selectTrainingWeapon = (w: Weapon) => {
+    const isAthleteOwn = isWeaponLinkedToAthlete(w, selectedAthlete);
+    setTrainingForm(prev => ({
+      ...prev,
+      selectedWeapon: w,
+      weaponName: `${w.manufacturer || ''} ${w.model || ''}`.trim() || w.weaponNumber || 'Arma Cadastrada',
+      weaponCaliber: w.caliber || prev.weaponCaliber,
+      weaponOwnerType: isAthleteOwn ? 'propria' : 'clube',
+      weaponSearchQuery: formatWeaponLabel(w),
+    }));
+    setIsWeaponDropdownOpen(false);
+  };
+
   const weaponLookup = (kind: string) => weaponLookupOptions.filter(o => o.kind === kind);
 
   // Handle Add Weapon for selected athlete
@@ -2710,12 +2835,14 @@ function TreinamentosCompeticoesAdminPanel({
       });
 
       const createdName = `${newWeaponData.manufacturer} ${newWeaponData.model}`.trim();
+      const createdIdentifier = (newWeaponData.weaponNumber || newWeaponData.serialNumber || newWeaponData.sigmaNumber || '').trim();
       setTrainingForm(prev => ({
         ...prev,
+        selectedWeapon: null,
         weaponName: createdName,
         weaponCaliber: newWeaponData.caliber,
         weaponOwnerType: 'propria',
-        weaponSearchQuery: `${createdName} (${newWeaponData.caliber})`,
+        weaponSearchQuery: createdIdentifier || createdName,
       }));
       setShowAddWeaponModal(false);
       if (onRefreshData) await onRefreshData();
@@ -2736,10 +2863,38 @@ function TreinamentosCompeticoesAdminPanel({
       setTrainingError('Selecione um atleta para registrar o treinamento.');
       return;
     }
-    if (!trainingForm.dateTime || !trainingForm.weaponName) {
-      setTrainingError('Data/Hora e Arma são obrigatórias.');
+    if (!trainingForm.dateTime) {
+      setTrainingError('Data/Hora é obrigatória.');
       return;
     }
+
+    let effectiveWeapon = trainingForm.selectedWeapon;
+    if (!effectiveWeapon && trainingForm.weaponSearchQuery.trim()) {
+      const auto = findAutoSelectableWeapon<Weapon>(searchFilteredWeapons, trainingForm.weaponSearchQuery);
+      if (auto) {
+        effectiveWeapon = auto;
+        selectTrainingWeapon(auto);
+      }
+    }
+
+    if (!effectiveWeapon) {
+      setTrainingError(
+        trainingForm.weaponSearchQuery.trim()
+          ? 'Você digitou os dados da arma, mas não selecionou nenhuma arma da lista. Clique na arma desejada ou cadastre uma nova arma.'
+          : 'Selecione uma arma da lista para registrar o treinamento.'
+      );
+      return;
+    }
+
+    const effectiveWeaponName =
+      `${effectiveWeapon.manufacturer || ''} ${effectiveWeapon.model || ''}`.trim() ||
+      effectiveWeapon.weaponNumber ||
+      trainingForm.weaponName ||
+      'Arma Cadastrada';
+    const effectiveWeaponCaliber = effectiveWeapon.caliber || trainingForm.weaponCaliber || null;
+    const effectiveWeaponOwnerType = isWeaponLinkedToAthlete(effectiveWeapon, selectedAthlete)
+      ? 'propria'
+      : trainingForm.weaponOwnerType;
 
     const own = Math.max(0, Number(trainingForm.ownAmmoShots) || 0);
     const club = Math.max(0, Number(trainingForm.clubAmmoShots) || 0);
@@ -2757,10 +2912,10 @@ function TreinamentosCompeticoesAdminPanel({
           clubId: effectiveClubId,
           dateTime: trainingForm.dateTime,
           departureTime: trainingForm.departureTime || null,
-          weaponId: trainingForm.selectedWeapon?.id || null,
-          weaponName: trainingForm.weaponName,
-          weaponCaliber: trainingForm.weaponCaliber || trainingForm.selectedWeapon?.caliber || null,
-          weaponOwnerType: trainingForm.weaponOwnerType,
+          weaponId: effectiveWeapon.id,
+          weaponName: effectiveWeaponName,
+          weaponCaliber: effectiveWeaponCaliber,
+          weaponOwnerType: effectiveWeaponOwnerType,
           ownAmmoShots: own,
           clubAmmoShots: club,
           clubAmmoType: trainingForm.clubAmmoType,
@@ -3166,31 +3321,110 @@ function TreinamentosCompeticoesAdminPanel({
                   Cadastrar Nova Arma para o Atleta
                 </button>
               </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={trainingForm.weaponSearchQuery}
-                  onFocus={() => setIsWeaponDropdownOpen(true)}
-                  onBlur={() => setTimeout(() => setIsWeaponDropdownOpen(false), 180)}
-                  onChange={e => {
-                    const val = e.target.value;
-                    setTrainingForm({
-                      ...trainingForm,
-                      weaponSearchQuery: val,
-                      selectedWeapon: null,
-                      weaponName: val,
-                    });
-                    setIsWeaponDropdownOpen(true);
-                  }}
-                  placeholder="Armas do atleta ou digite o Nº de Série / SIGMA completo..."
-                  className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-4 py-2 outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 font-medium shadow-xs"
-                />
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                {searchingExactWeapon && <span className="absolute right-3 top-2.5 text-[10px] text-blue-600 font-bold">Buscando...</span>}
-              </div>
+              {trainingForm.selectedWeapon ? (
+                <div className="bg-emerald-50 border border-emerald-300 rounded-xl px-3 py-2 flex items-center justify-between gap-2 shadow-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-bold text-emerald-950 text-xs truncate">
+                        {trainingForm.selectedWeapon.manufacturer} {trainingForm.selectedWeapon.model}
+                        {trainingForm.selectedWeapon.caliber ? ` (${trainingForm.selectedWeapon.caliber})` : ''}
+                      </p>
+                      <p className="text-[10px] text-emerald-800 font-mono truncate">
+                        Série: {resolveWeaponSerial(trainingForm.selectedWeapon)} • Sigma: {trainingForm.selectedWeapon.sigmaNumber || '—'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrainingForm(prev => ({
+                        ...prev,
+                        selectedWeapon: null,
+                        weaponSearchQuery: '',
+                        weaponName: '',
+                        weaponCaliber: '',
+                      }));
+                      setIsWeaponDropdownOpen(true);
+                    }}
+                    className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 bg-white hover:bg-emerald-100/60 border border-emerald-200 px-2.5 py-1 rounded-lg shrink-0 cursor-pointer transition"
+                  >
+                    Trocar
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {athleteLinkedWeapons.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-1.5">
+                      {athleteLinkedWeapons.slice(0, 5).map(w => (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => selectTrainingWeapon(w)}
+                          className="text-[11px] font-semibold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1"
+                        >
+                          <span>🎯</span>
+                          <span>{w.manufacturer} {w.model}</span>
+                          <span className="font-mono text-[10px] text-blue-600">({resolveWeaponSerial(w)})</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={trainingForm.weaponSearchQuery}
+                      onFocus={() => setIsWeaponDropdownOpen(true)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const auto = !searchingExactWeapon
+                            ? findAutoSelectableWeapon<Weapon>(searchFilteredWeapons, trainingForm.weaponSearchQuery)
+                            : null;
+                          if (auto) selectTrainingWeapon(auto);
+                        }
+                      }}
+                      onBlur={() => setTimeout(() => {
+                        setIsWeaponDropdownOpen(false);
+                        const auto = !searchingExactWeapon && trainingForm.weaponSearchQuery.trim().length >= 2
+                          ? findAutoSelectableWeapon<Weapon>(searchFilteredWeapons, trainingForm.weaponSearchQuery)
+                          : null;
+                        if (auto) selectTrainingWeapon(auto);
+                      }, 180)}
+                      onChange={e => {
+                        const val = e.target.value;
+                        setTrainingForm({
+                          ...trainingForm,
+                          weaponSearchQuery: val,
+                          selectedWeapon: null,
+                          weaponName: val,
+                        });
+                        setIsWeaponDropdownOpen(true);
+                      }}
+                      placeholder="Armas do atleta ou digite o Nº de Série / SIGMA completo..."
+                      className={`w-full border rounded-xl pl-9 pr-4 py-2 outline-none focus:ring-2 text-slate-800 font-medium shadow-xs transition ${
+                        trainingForm.weaponSearchQuery.trim()
+                          ? 'bg-amber-50/40 border-amber-400 focus:ring-amber-400'
+                          : 'bg-white border-slate-300 focus:ring-blue-500'
+                      }`}
+                    />
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    {searchingExactWeapon && <span className="absolute right-3 top-2.5 text-[10px] text-blue-600 font-bold">Buscando...</span>}
+                  </div>
+                  {trainingForm.weaponSearchQuery.trim() && !isWeaponDropdownOpen && !searchingExactWeapon && (
+                    <p className="text-[11px] text-amber-700 font-bold flex items-center gap-1 mt-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Arma ainda não selecionada — clique em uma opção da lista
+                        {findAutoSelectableWeapon(searchFilteredWeapons, trainingForm.weaponSearchQuery) ? ' ou pressione Enter' : ''}.
+                      </span>
+                    </p>
+                  )}
+                </>
+              )}
 
               {/* Weapon Autocomplete Dropdown */}
-              {isWeaponDropdownOpen && (
+              {!trainingForm.selectedWeapon && isWeaponDropdownOpen && (
                 <div className="absolute top-full left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-56 overflow-y-auto divide-y divide-slate-100">
                   {searchFilteredWeapons.length === 0 ? (
                     <div className="p-3 text-center text-slate-500 text-xs">
@@ -3213,15 +3447,7 @@ function TreinamentosCompeticoesAdminPanel({
                             type="button"
                             onMouseDown={e => {
                               e.preventDefault();
-                              setTrainingForm(prev => ({
-                                ...prev,
-                                selectedWeapon: w,
-                                weaponName: `${w.manufacturer || ''} ${w.model || ''}`.trim() || w.weaponNumber || 'Arma Cadastrada',
-                                weaponCaliber: w.caliber || prev.weaponCaliber,
-                                weaponOwnerType: isAthleteOwn ? 'propria' : 'clube',
-                                weaponSearchQuery: formatWeaponLabel(w),
-                              }));
-                              setIsWeaponDropdownOpen(false);
+                              selectTrainingWeapon(w);
                             }}
                             className="flex-1 text-left min-w-0 cursor-pointer"
                           >
@@ -5934,6 +6160,15 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
       setOpenWeaponFieldId(null);
     };
 
+    const allCandidates = [...filteredOwn, ...extraResults];
+    const selectedWeaponObj = state.weaponId
+      ? ([...athleteWeapons, ...clubWeapons, ...results].find(w => w.id === state.weaponId) || null)
+      : null;
+    const autoMatchCandidate = !state.weaponId && !searching
+      ? findAutoSelectableWeapon(allCandidates, searchInput, { requireExact: isThirdParty })
+      : null;
+    const hasUnconfirmedText = !state.weaponId && searchInput.trim().length > 0;
+
     return (
       <div className="space-y-1.5">
         <div className="flex items-center gap-1">
@@ -5980,19 +6215,64 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
           </p>
         )}
         <div className="relative">
-          <input
-            type="text"
-            placeholder={
-              isThirdParty
-                ? 'Digite Nº de Série ou SIGMA exato da arma...'
-                : 'Suas armas ou Nº Série / SIGMA completo...'
-            }
-            value={searchInput}
-            onFocus={() => setOpenWeaponFieldId(member.id)}
-            onChange={e => handleSearchWeapon(member.id, e.target.value)}
-            onBlur={() => setTimeout(() => setOpenWeaponFieldId(prev => prev === member.id ? null : prev), 150)}
-            className="w-full bg-white border border-slate-200 p-2 rounded-xl text-xs text-slate-700 font-semibold outline-none focus:border-blue-400"
-          />
+          {state.weaponId ? (
+            <div className="w-full bg-emerald-50 border border-emerald-300 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-emerald-950 truncate">
+                    {selectedWeaponObj ? formatWeaponLabel(selectedWeaponObj) : (searchInput || 'Arma selecionada')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedAthletes(prev => {
+                    const cur = prev[member.id] || { weaponId: '', weaponSource: '' as const, checked: false };
+                    return { ...prev, [member.id]: { ...cur, weaponId: '' } };
+                  });
+                  setSearchQueries(prev => ({ ...prev, [member.id]: '' }));
+                  setSearchResults(prev => ({ ...prev, [member.id]: [] }));
+                  setOpenWeaponFieldId(member.id);
+                }}
+                className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-white/80 hover:bg-white border border-emerald-200 px-2 py-0.5 rounded-lg shrink-0 cursor-pointer transition"
+              >
+                Trocar
+              </button>
+            </div>
+          ) : (
+            <input
+              type="text"
+              placeholder={
+                isThirdParty
+                  ? 'Digite Nº de Série ou SIGMA exato da arma...'
+                  : 'Suas armas ou Nº Série / SIGMA completo...'
+              }
+              value={searchInput}
+              onFocus={() => setOpenWeaponFieldId(member.id)}
+              onChange={e => handleSearchWeapon(member.id, e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (autoMatchCandidate) {
+                    selectWeapon(autoMatchCandidate, formatWeaponLabel(autoMatchCandidate));
+                  }
+                }
+              }}
+              onBlur={() => setTimeout(() => {
+                setOpenWeaponFieldId(prev => prev === member.id ? null : prev);
+                if (autoMatchCandidate) {
+                  selectWeapon(autoMatchCandidate, formatWeaponLabel(autoMatchCandidate));
+                }
+              }, 150)}
+              className={`w-full border p-2 rounded-xl text-xs text-slate-700 font-semibold outline-none transition ${
+                hasUnconfirmedText
+                  ? 'bg-amber-50/40 border-amber-400 focus:border-amber-500'
+                  : 'bg-white border-slate-200 focus:border-blue-400'
+              }`}
+            />
+          )}
         {searching && <span className="absolute right-3 top-2.5 text-[9px] text-slate-400 font-semibold">Buscando...</span>}
 
         {isOpen && (
@@ -6160,6 +6440,14 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
             )}
           </div>
         )}
+        {hasUnconfirmedText && !isOpen && !searching && (
+          <p className="text-[10px] text-amber-700 font-bold flex items-center gap-1 mt-1 leading-tight">
+            <AlertCircle className="w-3 h-3 shrink-0" />
+            <span>
+              Arma ainda não selecionada — clique na arma na lista{autoMatchCandidate ? ' ou pressione Enter' : ''}.
+            </span>
+          </p>
+        )}
         </div>
       </div>
     );
@@ -6167,14 +6455,58 @@ function IdscInscricaoPanel({ currentUser, initialPrefill, onPrefillApplied, wea
 
   const handleSubmit = async () => {
     if (!courseId || !currentUser) return;
+    const resolvedMap: Record<string, Weapon> = {};
     const list = (Object.entries(selectedAthletes) as [string, { weaponId: string; weaponSource: 'propria' | 'clube' | 'terceiro' | ''; checked: boolean }][])
       .filter(([, d]) => d.checked)
       .map(([userId, d]) => {
         const m = members.find(mm => mm.id === userId);
-        return { userId, weaponId: d.weaponId, weaponSource: d.weaponSource, crNumber: m?.crNumber || 'N/A' };
+        let weaponId = d.weaponId;
+        const rawQuery = (searchQueries[userId] || '').trim();
+        if (!weaponId && rawQuery && m) {
+          const athleteWeapons = clubWeapons.filter(w => isWeaponLinkedToAthlete(w, m));
+          const results = searchResults[userId] || [];
+          const isThirdParty = d.weaponSource === 'terceiro';
+          const filteredOwn = isThirdParty ? [] : filterSelectableWeapons(athleteWeapons, m, rawQuery).linked;
+          const extra = isThirdParty
+            ? filterThirdPartyWeapons([...clubWeapons, ...results], m, rawQuery).thirdParty
+            : results.filter(
+                w => !filteredOwn.some(fw => fw.id === w.id) &&
+                     (isWeaponLinkedToAthlete(w, m) || matchesExactWeaponIdentifier(w, rawQuery))
+              );
+          const auto = findAutoSelectableWeapon([...filteredOwn, ...extra], rawQuery, { requireExact: isThirdParty });
+          if (auto) {
+            weaponId = auto.id;
+            resolvedMap[userId] = auto;
+          }
+        }
+        return { userId, weaponId, weaponSource: d.weaponSource, crNumber: m?.crNumber || 'N/A' };
       });
+    if (Object.keys(resolvedMap).length > 0) {
+      setSelectedAthletes(prev => {
+        const next = { ...prev };
+        for (const [uid, w] of Object.entries(resolvedMap)) {
+          if (next[uid]) next[uid] = { ...next[uid], weaponId: w.id };
+        }
+        return next;
+      });
+      setSearchQueries(prev => {
+        const next = { ...prev };
+        for (const [uid, w] of Object.entries(resolvedMap)) {
+          next[uid] = formatWeaponLabel(w);
+        }
+        return next;
+      });
+    }
     if (list.length === 0) { setError('Selecione pelo menos um atleta.'); return; }
-    if (list.some(a => !a.weaponId || !a.weaponSource)) { setError('Para cada atleta marcado, selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".'); return; }
+    if (list.some(a => !a.weaponId || !a.weaponSource)) {
+      const hasTypedNotSelected = list.some(a => !a.weaponId && (searchQueries[a.userId] || '').trim().length > 0);
+      setError(
+        hasTypedNotSelected
+          ? 'Você digitou os dados da arma, mas não clicou para selecioná-la na lista. Clique na arma desejada (e escolha Própria, Clube ou Terceiro).'
+          : 'Para cada atleta marcado, selecione a arma e se é "Arma própria", "Arma do clube" ou "Arma de terceiro".'
+      );
+      return;
+    }
 
     setSaving(true); setError(''); setSuccess(null);
     try {
@@ -9572,8 +9904,6 @@ export default function AdminPanel({
       setEditWeaponAthleteError('');
     }
   };
-
-
 
   const weaponLookup = (kind: string) => weaponLookupOptions.filter(o => o.kind === kind);
 

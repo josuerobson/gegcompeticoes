@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(ammo): reconciliar e abater todo consumo de munição do clube desde 01/10/2026 no saldo do perfil` |
-| Data/hora | 2026-12-07T18:38:00-03:00 |
+| Mensagem | `fix(weapons): auto-seleção, feedback visual e validação obrigatória de arma em inscrições e treinamentos` |
+| Data/hora | 2026-12-08T18:15:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Seleção Automática, Feedback Visual e Validação de Arma em Inscrições e Treinamentos (`src/utils/textSearch.ts`, `src/components/AdminPanel.tsx`, `src/components/CheckoutActivityModal.tsx`)**:
+  - **Problema Reportado**: Ao fazer inscrições em lote (Campeonatos/IDSC) ou registrar treinamentos pelo clube, usuários digitavam os dados da arma no campo de busca mas não clicavam no item da lista, fazendo o sistema seguir sem salvar a arma selecionada (`weaponId` vazio ou `selectedWeapon: null` salvo silenciosamente com `weaponId: null` nos treinos).
+  - **Solução Implementada**:
+    1. **Auto-seleção sem ambiguidade (`findAutoSelectableWeapon` em `src/utils/textSearch.ts`)**: Quando há correspondência exata única por Nº de Série/SIGMA completo ou apenas 1 arma elegível na lista filtrada (excluindo armas sem CPF que exigem reivindicação de posse), o sistema seleciona automaticamente ao pressionar `Enter`, sair do campo (`onBlur`) ou clicar em salvar.
+    2. **Feedback visual inequívoco (`AdminPanel.tsx`, `CheckoutActivityModal.tsx`)**: Arma confirmada passa a exibir card verde (`CheckCircle2` + botão `Trocar`); texto digitado sem seleção exibe borda âmbar e aviso explícito *"Arma ainda não selecionada — clique na opção da lista"*. Nos treinamentos do clube, armas vinculadas ao atleta também aparecem como botões rápidos de 1 clique.
+    3. **Bloqueio de salvamento sem `weaponId` nos treinos**: `handleTrainingSubmit` (`AdminPanel.tsx`) e `handleSaveTraining` (`CheckoutActivityModal.tsx`) agora exigem `selectedWeapon` (após tentar auto-match), impedindo salvar treinamento com `weaponId: null`.
+  - **O que NÃO fazer no futuro**: Não permitir que o `onChange` do campo de busca preencha `weaponName` e deixe o submit passar sem `selectedWeapon`/`weaponId` validado, nem auto-selecionar armas reivindicáveis (`isWeaponClaimable`) sem confirmação explícita no `ClaimWeaponModal`.
 
 - **Abatimento Retroativo e Contínuo de Munições do Clube desde 01/10/2026 + Sincronização em Tempo Real no Perfil (`src/db.ts`, `server.ts`, `src/types.ts`, `MemberProfile.tsx`, `AdminPanel.tsx`)**:
   - **Solicitação do Usuário**: Cliente reportou que atletas estavam utilizando munição do clube e o saldo não estava sendo baixado no perfil (ex: atleta exibindo `100 un` intactas). Solicitou que **todas as munições do clube utilizadas desde `01/10/2026`** sejam abatidas de todos os atletas aos quais for lançado saldo de munição, exibindo sempre o saldo atual no perfil.

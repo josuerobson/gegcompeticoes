@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { User, Weapon, Modality, ClubCheckin, TrainingSession, Championship, Stage, Registration } from '../types';
 import ClaimWeaponModal from './ClaimWeaponModal';
-import { resolveWeaponSerial, filterSelectableWeapons, isWeaponLinkedToAthlete, isWeaponClaimable } from '../utils/textSearch';
+import { resolveWeaponSerial, filterSelectableWeapons, isWeaponLinkedToAthlete, isWeaponClaimable, findAutoSelectableWeapon } from '../utils/textSearch';
 import { getLocalSaoPauloDateTime } from '../utils/dateUtils';
 
 interface LinkedCompetitionItem {
@@ -343,16 +343,36 @@ export default function CheckoutActivityModal({
     e.preventDefault();
     setTrainingError('');
 
-    const weaponNameToSave =
-      trainingForm.weaponName.trim() ||
-      (trainingForm.selectedWeapon
-        ? `${trainingForm.selectedWeapon.manufacturer || ''} ${trainingForm.selectedWeapon.model || ''}`.trim()
-        : trainingForm.weaponSearchQuery.trim());
+    let effectiveWeapon = trainingForm.selectedWeapon;
+    if (!effectiveWeapon && trainingForm.weaponSearchQuery.trim()) {
+      const auto = findAutoSelectableWeapon(searchFilteredWeapons, trainingForm.weaponSearchQuery);
+      if (auto) {
+        effectiveWeapon = auto;
+        const isMine = isWeaponLinkedToAthlete(auto, effectiveAthlete);
+        setTrainingForm(prev => ({
+          ...prev,
+          selectedWeapon: auto,
+          weaponSearchQuery: `${auto.manufacturer || ''} ${auto.model || ''}`.trim(),
+          weaponName: `${auto.manufacturer || ''} ${auto.model || ''}`.trim(),
+          weaponCaliber: auto.caliber || '',
+          weaponOwnerType: isMine ? 'propria' : 'clube',
+        }));
+      }
+    }
 
-    if (!weaponNameToSave) {
-      setTrainingError('Selecione ou informe a arma utilizada no treinamento.');
+    if (!effectiveWeapon) {
+      setTrainingError(
+        trainingForm.weaponSearchQuery.trim()
+          ? 'Você digitou os dados da arma, mas não clicou para selecioná-la na lista. Clique na arma desejada.'
+          : 'Selecione uma arma da lista para registrar o treinamento.'
+      );
       return;
     }
+
+    const weaponNameToSave =
+      `${effectiveWeapon.manufacturer || ''} ${effectiveWeapon.model || ''}`.trim() ||
+      trainingForm.weaponName.trim() ||
+      'Arma Cadastrada';
 
     const own = Math.max(0, Number(trainingForm.ownAmmoShots) || 0);
     const club = Math.max(0, Number(trainingForm.clubAmmoShots) || 0);
@@ -365,10 +385,10 @@ export default function CheckoutActivityModal({
     try {
       const payload: Record<string, unknown> = {
         dateTime: managerMode ? activeCheckin.checkinAt : trainingForm.dateTime,
-        weaponId: trainingForm.selectedWeapon?.id,
+        weaponId: effectiveWeapon.id,
         weaponName: weaponNameToSave,
-        weaponCaliber: trainingForm.weaponCaliber || trainingForm.selectedWeapon?.caliber || '',
-        weaponOwnerType: trainingForm.weaponOwnerType,
+        weaponCaliber: trainingForm.weaponCaliber || effectiveWeapon.caliber || '',
+        weaponOwnerType: isWeaponLinkedToAthlete(effectiveWeapon, effectiveAthlete) ? 'propria' : trainingForm.weaponOwnerType,
         ownAmmoShots: own,
         clubAmmoShots: club,
         clubAmmoType: trainingForm.clubAmmoType,
@@ -888,10 +908,56 @@ export default function CheckoutActivityModal({
                         });
                         setIsWeaponDropdownOpen(true);
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const auto = !searchingExactWeapon
+                            ? findAutoSelectableWeapon(searchFilteredWeapons, trainingForm.weaponSearchQuery)
+                            : null;
+                          if (auto) {
+                            const isMine = isWeaponLinkedToAthlete(auto, effectiveAthlete);
+                            setTrainingForm(prev => ({
+                              ...prev,
+                              selectedWeapon: auto,
+                              weaponSearchQuery: `${auto.manufacturer || ''} ${auto.model || ''}`.trim(),
+                              weaponName: `${auto.manufacturer || ''} ${auto.model || ''}`.trim(),
+                              weaponCaliber: auto.caliber || '',
+                              weaponOwnerType: isMine ? 'propria' : 'clube',
+                            }));
+                            setIsWeaponDropdownOpen(false);
+                          }
+                        }
+                      }}
                       onFocus={() => setIsWeaponDropdownOpen(true)}
-                      onBlur={() => setTimeout(() => setIsWeaponDropdownOpen(false), 180)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:bg-white focus:border-blue-500 outline-none transition"
+                      onBlur={() => setTimeout(() => {
+                        setIsWeaponDropdownOpen(false);
+                        const auto = !searchingExactWeapon && trainingForm.weaponSearchQuery.trim().length >= 2
+                          ? findAutoSelectableWeapon(searchFilteredWeapons, trainingForm.weaponSearchQuery)
+                          : null;
+                        if (auto) {
+                          const isMine = isWeaponLinkedToAthlete(auto, effectiveAthlete);
+                          setTrainingForm(prev => ({
+                            ...prev,
+                            selectedWeapon: auto,
+                            weaponSearchQuery: `${auto.manufacturer || ''} ${auto.model || ''}`.trim(),
+                            weaponName: `${auto.manufacturer || ''} ${auto.model || ''}`.trim(),
+                            weaponCaliber: auto.caliber || '',
+                            weaponOwnerType: isMine ? 'propria' : 'clube',
+                          }));
+                        }
+                      }, 180)}
+                      className={`w-full border rounded-xl px-3 py-2 text-xs outline-none transition ${
+                        trainingForm.weaponSearchQuery.trim()
+                          ? 'bg-amber-50/40 border-amber-400 focus:border-amber-500'
+                          : 'bg-slate-50 border-slate-200 focus:bg-white focus:border-blue-500'
+                      }`}
                     />
+                    {trainingForm.weaponSearchQuery.trim() && !isWeaponDropdownOpen && !searchingExactWeapon && (
+                      <p className="text-[10px] text-amber-700 font-bold mt-1">
+                        ⚠️ Arma ainda não selecionada — clique em uma opção da lista
+                        {findAutoSelectableWeapon(searchFilteredWeapons, trainingForm.weaponSearchQuery) ? ' ou pressione Enter' : ''}.
+                      </p>
+                    )}
 
                     {isWeaponDropdownOpen && (searchFilteredWeapons.length > 0 || trainingForm.weaponSearchQuery.trim().length > 0 || searchingExactWeapon) && (
                       <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-30 max-h-48 overflow-y-auto divide-y divide-slate-100">

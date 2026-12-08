@@ -187,3 +187,34 @@ export function filterThirdPartyWeapons<T extends SelectableWeaponFields>(
   }
   return { thirdParty, matchedOwn };
 }
+
+/**
+ * Retorna uma arma para seleção automática quando não há ambiguidade:
+ * 1) Correspondência exata única por Nº de Série ou SIGMA completo; ou
+ * 2) Lista filtrada com exatamente 1 arma elegível (com >= 2 caracteres digitados).
+ * Armas sem CPF vinculado (reivindicáveis) não são auto-selecionadas para evitar posse acidental.
+ */
+export function findAutoSelectableWeapon<T extends SelectableWeaponFields>(
+  candidates: T[],
+  rawQuery: string | null | undefined,
+  options?: { allowSingleCandidate?: boolean; requireExact?: boolean }
+): T | null {
+  const q = (rawQuery || '').trim();
+  if (!q) return null;
+
+  const eligible = (candidates || []).filter(w => Boolean(w) && !isWeaponClaimable(w));
+  if (eligible.length === 0) return null;
+
+  const exactMatches = eligible.filter(w => matchesExactWeaponIdentifier(w, q));
+  if (exactMatches.length === 1) {
+    return exactMatches[0];
+  }
+
+  if (options?.requireExact) return null;
+
+  if (options?.allowSingleCandidate !== false && q.length >= 2 && (candidates || []).length === 1 && eligible.length === 1) {
+    return eligible[0];
+  }
+
+  return null;
+}
