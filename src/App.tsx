@@ -1426,15 +1426,10 @@ export default function App() {
   };
 
   const handleAddWeaponLookup = async (kind: string, label: string): Promise<{ error?: string }> => {
-    const authHeaders: HeadersInit = { 'Content-Type': 'application/json' };
-    if (currentUser) {
-      authHeaders['x-user-id'] = currentUser.id;
-    }
-
     try {
       const res = await fetch('/api/weapon-lookups', {
         method: 'POST',
-        headers: authHeaders,
+        headers: buildAuthHeaders(),
         body: JSON.stringify({ kind, label })
       });
       if (res.ok) {
@@ -1450,15 +1445,10 @@ export default function App() {
   };
 
   const handleUpdateWeaponLookup = async (id: string, label: string): Promise<{ error?: string }> => {
-    const authHeaders: HeadersInit = { 'Content-Type': 'application/json' };
-    if (currentUser) {
-      authHeaders['x-user-id'] = currentUser.id;
-    }
-
     try {
       const res = await fetch(`/api/weapon-lookups/${id}`, {
         method: 'PUT',
-        headers: authHeaders,
+        headers: buildAuthHeaders(),
         body: JSON.stringify({ label })
       });
       if (res.ok) {
@@ -1474,15 +1464,10 @@ export default function App() {
   };
 
   const handleRemoveWeaponLookup = async (id: string): Promise<{ error?: string }> => {
-    const authHeaders: HeadersInit = { 'Content-Type': 'application/json' };
-    if (currentUser) {
-      authHeaders['x-user-id'] = currentUser.id;
-    }
-
     try {
       const res = await fetch(`/api/weapon-lookups/${id}`, {
         method: 'DELETE',
-        headers: authHeaders
+        headers: buildAuthHeaders()
       });
       if (res.ok) {
         await refreshWeaponLookups();
@@ -1515,15 +1500,13 @@ export default function App() {
     manufacturer?: string; model?: string; caliber?: string;
     weaponNumber?: string; sigmaNumber?: string; weaponClass?: string;
     permissionStatus?: string; registrySystem?: string;
-    cpf?: string; gtExpirationDate?: string; clubId?: string;
-    ownerType?: 'atleta' | 'clube';
+    cpf?: string; athleteId?: string; gtExpirationDate?: string; clubId?: string;
+    ownerType?: 'atleta' | 'clube' | 'pendente';
   }): Promise<{ error?: string }> => {
-    const authHeaders: HeadersInit = { 'Content-Type': 'application/json' };
-    if (currentUser) authHeaders['x-user-id'] = currentUser.id;
     try {
       const res = await fetch(`/api/weapons/${weaponId}`, {
         method: 'PUT',
-        headers: authHeaders,
+        headers: buildAuthHeaders(),
         body: JSON.stringify(updates),
       });
       if (res.ok) {

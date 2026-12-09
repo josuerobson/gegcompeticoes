@@ -24,7 +24,7 @@ import {
   DollarSign, CreditCard, FileText, Users, Disc, Globe, Activity, ChevronDown, ChevronUp, Printer,
   UserPlus, FileCheck, Layers, Landmark, Briefcase, FileSignature, Database, Settings, ShieldCheck,
   Eye, EyeOff, Check, Trash2, Search, X, Pencil, ArrowLeft, ArrowRight, RotateCcw, Package, Loader2, Plus, Medal, User as UserIcon, LogIn, QrCode, KeyRound, Copy, AlertTriangle, ChevronLeft, ChevronRight, Download,
-  MapPin, Clock, Crosshair
+  MapPin, Clock, Crosshair, Link2, Unlink
 } from 'lucide-react';
 import { motion } from 'motion/react';
 
@@ -82,9 +82,10 @@ interface AdminPanelProps {
     permissionStatus?: string;
     registrySystem?: string;
     cpf?: string;
+    athleteId?: string;
     gtExpirationDate?: string;
     clubId?: string;
-    ownerType?: 'atleta' | 'clube';
+    ownerType?: 'atleta' | 'clube' | 'pendente';
   }) => Promise<{ error?: string }>;
   onAddWeaponLookup: (kind: string, label: string) => Promise<{ error?: string }>;
   onUpdateWeaponLookup: (id: string, label: string) => Promise<{ error?: string }>;
@@ -9724,6 +9725,21 @@ export default function AdminPanel({
   const [savingClubWeapon, setSavingClubWeapon] = useState(false);
   const [clubWeaponSearch, setClubWeaponSearch] = useState('');
   const [weaponTabFilter, setWeaponTabFilter] = useState<'todas' | 'clube' | 'atleta' | 'pendente'>('todas');
+  const [weaponSectionTab, setWeaponSectionTab] = useState<'cadastro' | 'vincular' | 'listas'>('cadastro');
+
+  // States for Vincular / Desvincular Armas tab
+  const [linkWeaponFilter, setLinkWeaponFilter] = useState('');
+  const [linkStatusFilter, setLinkStatusFilter] = useState<'todas' | 'vinculadas' | 'sem_vinculo'>('todas');
+  const [linkAthleteSearch, setLinkAthleteSearch] = useState('');
+  const [linkSelectedAthleteId, setLinkSelectedAthleteId] = useState('');
+  const [linkingWeaponId, setLinkingWeaponId] = useState<string | null>(null);
+  const [linkingTargetAthleteId, setLinkingTargetAthleteId] = useState('');
+  const [linkingTargetAthleteSearch, setLinkingTargetAthleteSearch] = useState('');
+  const [linkingGtDate, setLinkingGtDate] = useState('');
+  const [linkingSavingId, setLinkingSavingId] = useState<string | null>(null);
+  const [confirmUnlinkWeaponId, setConfirmUnlinkWeaponId] = useState<string | null>(null);
+  const [linkTabError, setLinkTabError] = useState('');
+  const [linkTabSuccess, setLinkTabSuccess] = useState('');
 
   // Athlete lookup for new weapon
   const [newWeaponAthlete, setNewWeaponAthlete] = useState<{ id: string; fullName: string; cpf: string; clubId?: string; clubName?: string } | null>(null);
@@ -10174,6 +10190,7 @@ export default function AdminPanel({
   const [lookupError, setLookupError] = useState('');
   const [editingLookupId, setEditingLookupId] = useState<string | null>(null);
   const [editingLookupLabel, setEditingLookupLabel] = useState('');
+  const [lookupSearch, setLookupSearch] = useState('');
 
   const handleAddLookupItem = async () => {
     if (!newLookupLabel.trim()) return;
@@ -10209,6 +10226,146 @@ export default function AdminPanel({
     setLookupError('');
     const result = await onRemoveWeaponLookup(id);
     if (result.error) setLookupError(result.error);
+  };
+
+  const renderWeaponLookupManager = (embedded = false) => {
+    const allItemsForKind = weaponLookupOptions.filter(o => o.kind === lookupKind);
+    const normLookupSearch = normalizeSearchText(lookupSearch.trim());
+    const filteredItems = normLookupSearch
+      ? allItemsForKind.filter(o => normalizeSearchText(o.label).includes(normLookupSearch))
+      : allItemsForKind;
+
+    return (
+      <div className={`${embedded ? 'bg-slate-50/60 border border-slate-200 rounded-2xl p-5' : 'bg-white rounded-2xl border border-slate-200 p-6 shadow-xs'} space-y-5 text-slate-800 text-left`}>
+        <div className="flex justify-between items-center pb-3 border-b border-slate-200/80">
+          <div>
+            <h3 className="font-display font-bold text-slate-900 text-sm sm:text-base">
+              Gerenciar Listas de Armas (Classe, Modelo, Calibre e Fabricante)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Adicione, edite ou remova opções livremente — as alterações refletem imediatamente no cadastro e edição de armas.
+            </p>
+          </div>
+          <Database className="w-5 h-5 text-blue-600 shrink-0" />
+        </div>
+
+        {lookupError && (
+          <div className="bg-red-50 text-red-700 border border-red-200 p-3 rounded-xl text-xs font-semibold">{lookupError}</div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          {WEAPON_LOOKUP_KINDS.map(k => {
+            const count = weaponLookupOptions.filter(o => o.kind === k.value).length;
+            return (
+              <button
+                key={k.value}
+                type="button"
+                onClick={() => { setLookupKind(k.value); setEditingLookupId(null); setLookupError(''); setLookupSearch(''); }}
+                className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition cursor-pointer flex items-center gap-1.5 ${lookupKind === k.value ? 'bg-blue-600 border-blue-600 text-white shadow-xs' : 'bg-white border-slate-200 text-slate-650 hover:bg-slate-100'}`}
+              >
+                <span>{k.label}</span>
+                <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${lookupKind === k.value ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <div className="sm:col-span-7 flex gap-2">
+            <input
+              type="text"
+              placeholder={`Novo item em "${WEAPON_LOOKUP_KINDS.find(k => k.value === lookupKind)?.label}"`}
+              value={newLookupLabel}
+              onChange={(e) => setNewLookupLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddLookupItem();
+                }
+              }}
+              className="flex-1 bg-white border border-slate-200 outline-none p-2.5 rounded-xl focus:border-blue-500 text-xs text-slate-700"
+            />
+            <button
+              type="button"
+              onClick={handleAddLookupItem}
+              disabled={savingLookup || !newLookupLabel.trim()}
+              className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs px-4 py-2.5 rounded-xl font-bold transition cursor-pointer shrink-0 flex items-center gap-1"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {savingLookup ? 'Salvando...' : 'Adicionar'}
+            </button>
+          </div>
+          <div className="sm:col-span-5 relative">
+            <input
+              type="text"
+              placeholder={`Filtrar em ${WEAPON_LOOKUP_KINDS.find(k => k.value === lookupKind)?.label}...`}
+              value={lookupSearch}
+              onChange={(e) => setLookupSearch(e.target.value)}
+              className="w-full bg-white border border-slate-200 pl-8 pr-8 py-2.5 rounded-xl text-xs outline-none focus:border-blue-500"
+            />
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-3 pointer-events-none" />
+            {lookupSearch && (
+              <button
+                type="button"
+                onClick={() => setLookupSearch('')}
+                className="absolute right-2.5 top-3 text-slate-400 hover:text-slate-600 cursor-pointer"
+                title="Limpar filtro"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+          {filteredItems.length === 0 ? (
+            <p className="text-xs text-slate-400 py-3">
+              {lookupSearch ? `Nenhum item encontrado para "${lookupSearch}".` : 'Nenhum item cadastrado nesta lista ainda.'}
+            </p>
+          ) : filteredItems.map(o => (
+            <div key={o.id} className="flex justify-between items-center bg-white border border-slate-200/80 p-2.5 rounded-xl text-xs">
+              {editingLookupId === o.id ? (
+                <>
+                  <input
+                    type="text"
+                    value={editingLookupLabel}
+                    onChange={(e) => setEditingLookupLabel(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveLookupEdit();
+                      } else if (e.key === 'Escape') {
+                        setEditingLookupId(null);
+                      }
+                    }}
+                    autoFocus
+                    className="flex-1 bg-slate-50 border border-blue-300 outline-none p-1.5 rounded-lg text-xs mr-2"
+                  />
+                  <div className="flex gap-2 shrink-0">
+                    <button type="button" onClick={handleSaveLookupEdit} className="bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1 rounded-lg font-bold text-[10px] cursor-pointer">Salvar</button>
+                    <button type="button" onClick={() => setEditingLookupId(null)} className="bg-slate-100 hover:bg-slate-200 text-slate-600 px-2.5 py-1 rounded-lg font-bold text-[10px] cursor-pointer">Cancelar</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="font-semibold text-slate-800">{o.label}</span>
+                  <div className="flex gap-3 shrink-0">
+                    <button type="button" onClick={() => startEditingLookup(o)} className="text-blue-600 hover:text-blue-800 font-bold text-[11px] flex items-center gap-1 cursor-pointer">
+                      <Pencil className="w-3 h-3" /> Editar
+                    </button>
+                    <button type="button" onClick={() => handleDeleteLookupItem(o.id)} className="text-red-500 hover:text-red-700 font-bold text-[11px] flex items-center gap-1 cursor-pointer">
+                      <Trash2 className="w-3 h-3" /> Excluir
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   };
 
   // Master mock states
@@ -16421,6 +16578,102 @@ export default function AdminPanel({
           return cpfVal;
         };
 
+        const openLookupTab = (kind: WeaponLookupOption['kind']) => {
+          setLookupKind(kind);
+          setEditingLookupId(null);
+          setLookupError('');
+          setLookupSearch('');
+          setWeaponSectionTab('listas');
+        };
+
+        const clubAthletesForLink = users
+          .filter(u => u.role === 'member' && (!currentUser?.clubId || currentUser.role === 'master_admin' || u.clubId === currentUser.clubId))
+          .sort((a, b) => (a.fullName || '').localeCompare(b.fullName || '', 'pt-BR'));
+
+        const normAthleteFilter = normalizeSearchText(linkAthleteSearch.trim());
+        const normAthleteDigits = linkAthleteSearch.replace(/\D/g, '');
+        const filteredAthletesForSelect = clubAthletesForLink.filter(u => {
+          if (!normAthleteFilter && !normAthleteDigits) return true;
+          const nameMatch = normAthleteFilter ? normalizeSearchText(u.fullName || '').includes(normAthleteFilter) : false;
+          const cpfMatch = normAthleteDigits ? (u.cpf || '').replace(/\D/g, '').includes(normAthleteDigits) : false;
+          return nameMatch || cpfMatch;
+        });
+
+        const selectedFilterAthlete = linkSelectedAthleteId
+          ? clubAthletesForLink.find(u => u.id === linkSelectedAthleteId) || users.find(u => u.id === linkSelectedAthleteId) || null
+          : null;
+
+        const normLinkWeaponFilter = normalizeSearchText(linkWeaponFilter.trim());
+        const linkCountVinculadas = clubWeapons.filter(isWeaponAthlete).length;
+        const linkCountSemVinculo = clubWeapons.filter(w => !isWeaponAthlete(w)).length;
+
+        const linkFilteredWeapons = clubWeapons.filter(w => {
+          const isAth = isWeaponAthlete(w);
+          if (linkStatusFilter === 'vinculadas' && !isAth) return false;
+          if (linkStatusFilter === 'sem_vinculo' && isAth) return false;
+
+          if (selectedFilterAthlete && linkStatusFilter !== 'sem_vinculo') {
+            const athCpfDigits = (selectedFilterAthlete.cpf || '').replace(/\D/g, '');
+            const wCpfDigits = (w.cpf || '').replace(/\D/g, '');
+            const matchesOwner = w.ownerId === selectedFilterAthlete.id || (Boolean(athCpfDigits) && wCpfDigits === athCpfDigits);
+            if (!matchesOwner) return false;
+          } else if ((normAthleteFilter || normAthleteDigits) && !selectedFilterAthlete && linkStatusFilter !== 'sem_vinculo') {
+            const ownerUser = users.find(u => u.id === w.ownerId || (w.cpf && u.cpf === w.cpf));
+            const ownerName = normalizeSearchText(`${w.ownerName || ''} ${ownerUser?.fullName || ''}`);
+            const ownerCpfDigits = (w.cpf || ownerUser?.cpf || '').replace(/\D/g, '');
+            const matchesName = normAthleteFilter ? ownerName.includes(normAthleteFilter) : false;
+            const matchesCpf = normAthleteDigits ? ownerCpfDigits.includes(normAthleteDigits) : false;
+            if (!matchesName && !matchesCpf) return false;
+          }
+
+          if (normLinkWeaponFilter) {
+            const weaponText = normalizeSearchText(
+              `${w.manufacturer || ''} ${w.model || ''} ${w.caliber || ''} ${w.weaponNumber || ''} ${w.serialNumber || ''} ${w.sigmaNumber || ''} ${w.weaponClass || ''} ${w.registrySystem || ''} ${w.permissionStatus || ''}`
+            );
+            if (!weaponText.includes(normLinkWeaponFilter)) return false;
+          }
+          return true;
+        });
+
+        const handleLinkWeaponToAthlete = async (weaponId: string, athlete: User, gtDate?: string) => {
+          setLinkingSavingId(weaponId);
+          setLinkTabError('');
+          setLinkTabSuccess('');
+          const result = await onUpdateWeapon(weaponId, {
+            ownerType: 'atleta',
+            athleteId: athlete.id,
+            cpf: athlete.cpf || '',
+            clubId: athlete.clubId || currentUser?.clubId || undefined,
+            gtExpirationDate: gtDate ? gtDate : undefined,
+          });
+          setLinkingSavingId(null);
+          if (result.error) {
+            setLinkTabError(result.error);
+          } else {
+            setLinkingWeaponId(null);
+            setLinkingTargetAthleteId('');
+            setLinkingTargetAthleteSearch('');
+            setLinkingGtDate('');
+            setLinkTabSuccess(`Arma vinculada com sucesso ao atleta ${athlete.fullName}.`);
+          }
+        };
+
+        const handleUnlinkWeapon = async (weaponId: string) => {
+          setLinkingSavingId(weaponId);
+          setLinkTabError('');
+          setLinkTabSuccess('');
+          const result = await onUpdateWeapon(weaponId, {
+            ownerType: 'pendente',
+          });
+          setLinkingSavingId(null);
+          if (result.error) {
+            setLinkTabError(result.error);
+          } else {
+            setConfirmUnlinkWeaponId(null);
+            setLinkTabSuccess('Arma desvinculada do atleta com sucesso.');
+          }
+        };
+
         return (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs text-slate-805">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
@@ -16433,7 +16686,397 @@ export default function AdminPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Abas principais da seção Armas */}
+            <div className="flex flex-wrap gap-1.5 p-1.5 bg-slate-100 rounded-xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setWeaponSectionTab('cadastro')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  weaponSectionTab === 'cadastro'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📋 Cadastro e Acervo
+              </button>
+              <button
+                type="button"
+                onClick={() => { setWeaponSectionTab('vincular'); setLinkTabError(''); setLinkTabSuccess(''); }}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  weaponSectionTab === 'vincular'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-blue-700'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Vincular / Desvincular Armas
+              </button>
+              <button
+                type="button"
+                onClick={() => setWeaponSectionTab('listas')}
+                className={`px-3.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer flex items-center gap-1.5 ${
+                  weaponSectionTab === 'listas'
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                Classe, Modelo, Calibre e Fabricante
+              </button>
+            </div>
+
+            {weaponSectionTab === 'listas' ? (
+              renderWeaponLookupManager(true)
+            ) : weaponSectionTab === 'vincular' ? (
+              <div className="space-y-4">
+                <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="text-xs text-blue-900">
+                    <p className="font-bold flex items-center gap-1.5">
+                      <Link2 className="w-4 h-4 text-blue-600" />
+                      Gerenciamento de Vínculos entre Armas e Atletas
+                    </p>
+                    <p className="text-[11px] text-blue-700 mt-0.5">
+                      Filtre por arma e/ou atleta para vincular armas disponíveis a um atirador ou desvincular armas já atribuídas.
+                    </p>
+                  </div>
+                </div>
+
+                {linkTabError && (
+                  <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between">
+                    <span>{linkTabError}</span>
+                    <button type="button" onClick={() => setLinkTabError('')} className="text-rose-500 hover:text-rose-700 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                  </div>
+                )}
+                {linkTabSuccess && (
+                  <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between">
+                    <span>✓ {linkTabSuccess}</span>
+                    <button type="button" onClick={() => setLinkTabSuccess('')} className="text-emerald-600 hover:text-emerald-800 cursor-pointer"><X className="w-3.5 h-3.5" /></button>
+                  </div>
+                )}
+
+                {/* Filtros por Arma e por Atleta */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 bg-slate-50/80 border border-slate-200 rounded-2xl p-4">
+                  {/* Filtro por Arma */}
+                  <div className="space-y-2.5">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block">Filtro por Arma</label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={linkWeaponFilter}
+                        onChange={(e) => setLinkWeaponFilter(e.target.value)}
+                        placeholder="Buscar por nº de série, sigma, modelo, fabricante ou calibre..."
+                        className="w-full bg-white border border-slate-200 pl-8 pr-8 py-2 rounded-xl text-xs outline-none focus:border-blue-500"
+                      />
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                      {linkWeaponFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setLinkWeaponFilter('')}
+                          className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          title="Limpar filtro de arma"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setLinkStatusFilter('todas')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${linkStatusFilter === 'todas' ? 'bg-slate-800 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'}`}
+                      >
+                        Todas ({clubWeapons.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLinkStatusFilter('vinculadas')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${linkStatusFilter === 'vinculadas' ? 'bg-blue-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-blue-50'}`}
+                      >
+                        🎯 Vinculadas ({linkCountVinculadas})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLinkStatusFilter('sem_vinculo')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${linkStatusFilter === 'sem_vinculo' ? 'bg-amber-600 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-amber-50'}`}
+                      >
+                        ⚠️ Sem Vínculo / Acervo ({linkCountSemVinculo})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Filtro por Atleta */}
+                  <div className="space-y-2.5">
+                    <label className="text-[10px] font-bold text-slate-500 uppercase block">Filtro por Atleta (e Seleção Rápida para Vínculo)</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={linkAthleteSearch}
+                          onChange={(e) => { setLinkAthleteSearch(e.target.value); if (linkSelectedAthleteId) setLinkSelectedAthleteId(''); }}
+                          placeholder="Buscar atleta por nome ou CPF..."
+                          className="w-full bg-white border border-slate-200 pl-8 pr-7 py-2 rounded-xl text-xs outline-none focus:border-blue-500"
+                        />
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5 pointer-events-none" />
+                        {linkAthleteSearch && (
+                          <button
+                            type="button"
+                            onClick={() => { setLinkAthleteSearch(''); setLinkSelectedAthleteId(''); }}
+                            className="absolute right-2 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            title="Limpar busca de atleta"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <select
+                        value={linkSelectedAthleteId}
+                        onChange={(e) => setLinkSelectedAthleteId(e.target.value)}
+                        className="w-full bg-white border border-slate-200 p-2 rounded-xl text-xs outline-none focus:border-blue-500"
+                      >
+                        <option value="">Todos os atletas ({filteredAthletesForSelect.length})...</option>
+                        {filteredAthletesForSelect.slice(0, 150).map(u => (
+                          <option key={u.id} value={u.id}>
+                            {u.fullName}{u.cpf ? ` (${formatCpfDisplay(u.cpf)})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {selectedFilterAthlete && (
+                      <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-bold text-emerald-900 truncate block">
+                            🎯 {selectedFilterAthlete.fullName}
+                          </span>
+                          <span className="text-[10px] text-emerald-700 font-mono">
+                            CPF: {formatCpfDisplay(selectedFilterAthlete.cpf)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => { setLinkSelectedAthleteId(''); setLinkAthleteSearch(''); }}
+                          className="text-[11px] font-bold text-emerald-700 hover:text-emerald-900 shrink-0 cursor-pointer"
+                        >
+                          Limpar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500 px-1">
+                  Exibindo <span className="font-bold text-slate-700">{linkFilteredWeapons.length}</span> de <span className="font-bold text-slate-700">{clubWeapons.length}</span> armas
+                </p>
+
+                <div className="space-y-2.5 max-h-[560px] overflow-y-auto pr-1">
+                  {linkFilteredWeapons.length === 0 ? (
+                    <div className="p-6 text-center bg-slate-50 border border-dashed border-slate-200 rounded-xl space-y-2">
+                      <p className="text-xs text-slate-500">Nenhuma arma encontrada com os filtros selecionados.</p>
+                      <button
+                        type="button"
+                        onClick={() => { setLinkWeaponFilter(''); setLinkAthleteSearch(''); setLinkSelectedAthleteId(''); setLinkStatusFilter('todas'); }}
+                        className="text-xs text-blue-600 font-bold hover:underline cursor-pointer"
+                      >
+                        Limpar todos os filtros
+                      </button>
+                    </div>
+                  ) : linkFilteredWeapons.map(w => {
+                    const isAth = isWeaponAthlete(w);
+                    const isClb = isWeaponClub(w);
+                    const isLinkingThis = linkingWeaponId === w.id;
+                    const isConfirmingUnlink = confirmUnlinkWeaponId === w.id;
+                    const isSavingThis = linkingSavingId === w.id;
+
+                    const normInlineAth = normalizeSearchText(linkingTargetAthleteSearch.trim());
+                    const normInlineDigits = linkingTargetAthleteSearch.replace(/\D/g, '');
+                    const inlineAthleteMatches = clubAthletesForLink.filter(u => {
+                      if (!normInlineAth && !normInlineDigits) return true;
+                      const mName = normInlineAth ? normalizeSearchText(u.fullName || '').includes(normInlineAth) : false;
+                      const mCpf = normInlineDigits ? (u.cpf || '').replace(/\D/g, '').includes(normInlineDigits) : false;
+                      return mName || mCpf;
+                    });
+                    const chosenInlineAthlete = clubAthletesForLink.find(u => u.id === linkingTargetAthleteId) || null;
+
+                    return (
+                      <div key={w.id} className="border border-slate-200 rounded-xl p-3.5 bg-white shadow-2xs space-y-2.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                          <div className="min-w-0 space-y-1">
+                            <div className="font-bold text-slate-800 text-xs truncate">
+                              <span className="font-mono text-blue-950">Série: {resolveWeaponSerial(w)} • Sigma: {w.sigmaNumber || '—'}</span> — {w.manufacturer} {w.model} {w.caliber}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isAth ? (
+                                <>
+                                  <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded text-[10px] font-bold">
+                                    🎯 Atleta: {w.ownerName || users.find(u => u.id === w.ownerId)?.fullName || 'Atleta'}
+                                  </span>
+                                  <span className="bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded text-[10px] font-mono">
+                                    CPF: {formatCpfDisplay(w.cpf || users.find(u => u.id === w.ownerId)?.cpf)}
+                                  </span>
+                                  {w.gtExpirationDate && formatGtBadge(w.gtExpirationDate)}
+                                </>
+                              ) : isClb ? (
+                                <span className="bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded text-[10px] font-bold">
+                                  🏛️ Acervo do Clube: {w.clubName || clubs.find(c => c.id === w.clubId || c.id === w.ownerId)?.name || 'Clube'}
+                                </span>
+                              ) : (
+                                <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded text-[10px] font-bold">
+                                  ⚠️ Sem vínculo (Pendente)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            {isAth ? (
+                              <>
+                                {isConfirmingUnlink ? (
+                                  <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2 py-1 rounded-lg">
+                                    <span className="text-[10px] font-bold text-rose-800">Desvincular?</span>
+                                    <button
+                                      type="button"
+                                      disabled={isSavingThis}
+                                      onClick={() => handleUnlinkWeapon(w.id)}
+                                      className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[10px] font-bold px-2 py-1 rounded cursor-pointer"
+                                    >
+                                      {isSavingThis ? '...' : 'Confirmar'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmUnlinkWeaponId(null)}
+                                      className="text-slate-600 hover:text-slate-800 text-[10px] font-semibold px-1.5 py-1 cursor-pointer"
+                                    >
+                                      Cancelar
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setConfirmUnlinkWeaponId(w.id); setLinkingWeaponId(null); }}
+                                    className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <Unlink className="w-3.5 h-3.5" />
+                                    Desvincular
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmUnlinkWeaponId(null);
+                                    if (isLinkingThis) {
+                                      setLinkingWeaponId(null);
+                                    } else {
+                                      setLinkingWeaponId(w.id);
+                                      setLinkingTargetAthleteId(selectedFilterAthlete?.id || '');
+                                      setLinkingTargetAthleteSearch('');
+                                      setLinkingGtDate(w.gtExpirationDate ? w.gtExpirationDate.split('T')[0] : '');
+                                    }
+                                  }}
+                                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                >
+                                  <Link2 className="w-3.5 h-3.5" />
+                                  {isLinkingThis ? 'Fechar' : 'Trocar Atleta'}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {selectedFilterAthlete && (
+                                  <button
+                                    type="button"
+                                    disabled={isSavingThis}
+                                    onClick={() => handleLinkWeaponToAthlete(w.id, selectedFilterAthlete, w.gtExpirationDate ? w.gtExpirationDate.split('T')[0] : undefined)}
+                                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                  >
+                                    <Link2 className="w-3.5 h-3.5" />
+                                    {isSavingThis ? 'Vinculando...' : `Vincular a ${selectedFilterAthlete.fullName.split(' ')[0]}`}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isLinkingThis) {
+                                      setLinkingWeaponId(null);
+                                    } else {
+                                      setLinkingWeaponId(w.id);
+                                      setLinkingTargetAthleteId(selectedFilterAthlete?.id || '');
+                                      setLinkingTargetAthleteSearch('');
+                                      setLinkingGtDate('');
+                                    }
+                                  }}
+                                  className="bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                                >
+                                  <Link2 className="w-3.5 h-3.5" />
+                                  {isLinkingThis ? 'Cancelar' : 'Vincular a Atleta'}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {isLinkingThis && (
+                          <div className="bg-blue-50/60 border border-blue-200 rounded-xl p-3 space-y-2.5">
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                              <div className="sm:col-span-4">
+                                <label className="text-[10px] font-bold text-blue-900 uppercase block mb-1">Buscar Atleta</label>
+                                <input
+                                  type="text"
+                                  placeholder="Nome ou CPF..."
+                                  value={linkingTargetAthleteSearch}
+                                  onChange={(e) => setLinkingTargetAthleteSearch(e.target.value)}
+                                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs outline-none focus:border-blue-500"
+                                />
+                              </div>
+                              <div className="sm:col-span-5">
+                                <label className="text-[10px] font-bold text-blue-900 uppercase block mb-1">Selecionar Atleta *</label>
+                                <select
+                                  value={linkingTargetAthleteId}
+                                  onChange={(e) => setLinkingTargetAthleteId(e.target.value)}
+                                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs outline-none focus:border-blue-500"
+                                >
+                                  <option value="">Escolha o atleta...</option>
+                                  {inlineAthleteMatches.slice(0, 150).map(u => (
+                                    <option key={u.id} value={u.id}>
+                                      {u.fullName}{u.cpf ? ` (${formatCpfDisplay(u.cpf)})` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="sm:col-span-3">
+                                <label className="text-[10px] font-bold text-blue-900 uppercase block mb-1">Vencimento GT (opcional)</label>
+                                <input
+                                  type="date"
+                                  value={linkingGtDate}
+                                  onChange={(e) => setLinkingGtDate(e.target.value)}
+                                  className="w-full bg-white border border-slate-200 p-2 rounded-lg text-xs outline-none focus:border-blue-500"
+                                />
+                              </div>
+                            </div>
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setLinkingWeaponId(null)}
+                                className="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 rounded-lg text-xs font-semibold cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!chosenInlineAthlete || isSavingThis}
+                                onClick={() => chosenInlineAthlete && handleLinkWeaponToAthlete(w.id, chosenInlineAthlete, linkingGtDate)}
+                                className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                {isSavingThis ? 'Salvando...' : 'Confirmar Vínculo'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* ── COLUNA ESQUERDA: NOVO CADASTRO ── */}
               <div className="lg:col-span-5 bg-slate-50/70 p-4 border border-slate-200 rounded-2xl space-y-3.5">
                 <div className="flex items-center justify-between">
@@ -16578,22 +17221,34 @@ export default function AdminPanel({
                     <input type="text" placeholder="Número da arma" value={newClubWeapon.weaponNumber} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, weaponNumber: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs" />
                     <input type="text" placeholder="Número Sigma" value={newClubWeapon.sigmaNumber} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, sigmaNumber: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs" />
                   </div>
-                  <select value={newClubWeapon.weaponClass} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, weaponClass: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
-                    <option value="">Classe...</option>
-                    {weaponLookup('classe').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
-                  </select>
-                  <select value={newClubWeapon.model} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, model: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
-                    <option value="">Modelo *...</option>
-                    {weaponLookup('modelo').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
-                  </select>
-                  <select value={newClubWeapon.caliber} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, caliber: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
-                    <option value="">Calibre *...</option>
-                    {weaponLookup('calibre').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
-                  </select>
-                  <select value={newClubWeapon.manufacturer} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, manufacturer: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
-                    <option value="">Fabricante *...</option>
-                    {weaponLookup('fabricante').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
-                  </select>
+                  <div className="flex gap-1.5">
+                    <select value={newClubWeapon.weaponClass} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, weaponClass: e.target.value })} className="flex-1 bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
+                      <option value="">Classe...</option>
+                      {weaponLookup('classe').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
+                    </select>
+                    <button type="button" onClick={() => openLookupTab('classe')} title="Adicionar ou editar Classes" className="px-2.5 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-blue-600 rounded-lg text-xs font-bold cursor-pointer shrink-0">+</button>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <select value={newClubWeapon.model} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, model: e.target.value })} className="flex-1 bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
+                      <option value="">Modelo *...</option>
+                      {weaponLookup('modelo').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
+                    </select>
+                    <button type="button" onClick={() => openLookupTab('modelo')} title="Adicionar ou editar Modelos" className="px-2.5 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-blue-600 rounded-lg text-xs font-bold cursor-pointer shrink-0">+</button>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <select value={newClubWeapon.caliber} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, caliber: e.target.value })} className="flex-1 bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
+                      <option value="">Calibre *...</option>
+                      {weaponLookup('calibre').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
+                    </select>
+                    <button type="button" onClick={() => openLookupTab('calibre')} title="Adicionar ou editar Calibres" className="px-2.5 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-blue-600 rounded-lg text-xs font-bold cursor-pointer shrink-0">+</button>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <select value={newClubWeapon.manufacturer} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, manufacturer: e.target.value })} className="flex-1 bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
+                      <option value="">Fabricante *...</option>
+                      {weaponLookup('fabricante').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
+                    </select>
+                    <button type="button" onClick={() => openLookupTab('fabricante')} title="Adicionar ou editar Fabricantes" className="px-2.5 bg-white hover:bg-blue-50 border border-slate-200 hover:border-blue-300 text-blue-600 rounded-lg text-xs font-bold cursor-pointer shrink-0">+</button>
+                  </div>
                   <select value={newClubWeapon.registrySystem} onChange={(e) => setNewClubWeapon({ ...newClubWeapon, registrySystem: e.target.value })} className="w-full bg-white border border-slate-200 p-2.5 rounded-lg text-xs">
                     <option value="">Arma é...</option>
                     {weaponLookup('tipo_arma').map(o => <option key={o.id} value={o.label}>{o.label}</option>)}
@@ -17003,8 +17658,9 @@ export default function AdminPanel({
                 ))}
               </div>
             </div>
-
             </div>
+            )}
+
           </div>
         );
       }
@@ -17409,82 +18065,7 @@ export default function AdminPanel({
       }
 
       case 'gerenciar_armas':
-        return (
-          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-xs text-slate-800 text-left">
-            <div className="flex justify-between items-center pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="font-display font-bold text-slate-900 text-base">Gerenciar Listas de Armas</h3>
-                <p className="text-xs text-slate-400">Classe, Modelo, Calibre, Fabricante, Arma é e Status de permissão — usados no cadastro de armas dos clubes.</p>
-              </div>
-              <Database className="w-5 h-5 text-blue-600" />
-            </div>
-
-            {lookupError && (
-              <div className="bg-red-50 text-red-700 p-3 rounded-xl text-xs font-semibold">{lookupError}</div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              {WEAPON_LOOKUP_KINDS.map(k => (
-                <button
-                  key={k.value}
-                  type="button"
-                  onClick={() => { setLookupKind(k.value); setEditingLookupId(null); setLookupError(''); }}
-                  className={`px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition ${lookupKind === k.value ? 'bg-blue-600 border-blue-600 text-white shadow-xs' : 'bg-slate-50 border-slate-200 text-slate-650'}`}
-                >
-                  {k.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder={`Novo item em "${WEAPON_LOOKUP_KINDS.find(k => k.value === lookupKind)?.label}"`}
-                value={newLookupLabel}
-                onChange={(e) => setNewLookupLabel(e.target.value)}
-                className="flex-1 bg-slate-50 border border-slate-200 outline-none p-2.5 rounded-xl focus:border-blue-500 text-xs text-slate-700"
-              />
-              <button
-                onClick={handleAddLookupItem}
-                disabled={savingLookup || !newLookupLabel.trim()}
-                className="bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs px-4 py-2.5 rounded-xl font-bold transition cursor-pointer"
-              >
-                {savingLookup ? 'Salvando...' : 'Adicionar'}
-              </button>
-            </div>
-
-            <div className="space-y-2 max-h-[360px] overflow-y-auto">
-              {weaponLookupOptions.filter(o => o.kind === lookupKind).length === 0 ? (
-                <p className="text-xs text-slate-400">Nenhum item cadastrado nesta lista ainda.</p>
-              ) : weaponLookupOptions.filter(o => o.kind === lookupKind).map(o => (
-                <div key={o.id} className="flex justify-between items-center bg-slate-50 border border-slate-100 p-2.5 rounded-lg text-xs">
-                  {editingLookupId === o.id ? (
-                    <>
-                      <input
-                        type="text"
-                        value={editingLookupLabel}
-                        onChange={(e) => setEditingLookupLabel(e.target.value)}
-                        className="flex-1 bg-white border border-slate-200 outline-none p-1.5 rounded-lg text-xs mr-2"
-                      />
-                      <div className="flex gap-2 shrink-0">
-                        <button onClick={handleSaveLookupEdit} className="text-emerald-600 hover:text-emerald-800 font-bold text-[10px]">Salvar</button>
-                        <button onClick={() => setEditingLookupId(null)} className="text-slate-500 hover:text-slate-700 font-bold text-[10px]">Cancelar</button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-semibold text-slate-800">{o.label}</span>
-                      <div className="flex gap-3 shrink-0">
-                        <button onClick={() => startEditingLookup(o)} className="text-blue-600 hover:text-blue-800 font-bold text-[10px]">Editar</button>
-                        <button onClick={() => handleDeleteLookupItem(o.id)} className="text-red-500 hover:text-red-700 font-bold text-[10px]">Excluir</button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        );
+        return renderWeaponLookupManager(false);
 
       default:
         return null;

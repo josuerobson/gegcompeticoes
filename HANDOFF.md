@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(weapons): auto-seleção, feedback visual e validação obrigatória de arma em inscrições e treinamentos` |
-| Data/hora | 2026-12-08T18:15:00-03:00 |
+| Mensagem | `feat(weapons): gerenciamento de listas (classe/modelo/calibre/fabricante) por admins e aba vincular/desvincular armas` |
+| Data/hora | 2026-12-09T10:43:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Cadastro Livre de Classe/Modelo/Calibre/Fabricante por Administradores e Nova Aba "Vincular / Desvincular Armas" (`AdminPanel.tsx`, `App.tsx`, `server.ts`)**:
+  - **Solicitação do Usuário**:
+    1. Adicionar opção para o administrador cadastrar e editar livremente `Classe`, `Modelo`, `Calibre` e `Fabricante`.
+    2. No campo armas, adicionar opção para o gestor vincular e desvincular armas para os atletas, com filtro por arma e atleta, criando uma nova aba para esse gerenciamento.
+  - **Solução Implementada**:
+    1. **Backend (`server.ts`)**: liberados `POST /api/weapon-lookups`, `PUT /api/weapon-lookups/:id` e `DELETE /api/weapon-lookups/:id` para `requireAdmin` (com escopo de clube/tenant via `getVisibleClubIds`), e adicionado suporte opcional a `athleteId` em `PUT /api/weapons/:id` (além de `cpf` e `ownerType: 'pendente'` para desvínculo).
+    2. **Frontend (`AdminPanel.tsx`, `App.tsx`)**: criada barra de 3 abas em `Cadastro de Armas do Clube` (`Cadastro e Acervo`, `Vincular / Desvincular Armas` e `Classe, Modelo, Calibre e Fabricante`), reutilizando `renderWeaponLookupManager` (com filtro de busca, edição inline com Enter/Esc e contagem por categoria) e botões `+` rápidos no formulário. Na nova aba `Vincular / Desvincular Armas`, o gestor filtra simultaneamente por arma (texto + status `Todas`/`Vinculadas`/`Sem Vínculo`) e por atleta (nome/CPF + seletor), podendo desvincular com confirmação inline, trocar o atleta ou vincular em 1 clique.
+  - **O que NÃO fazer no futuro**: Não voltar a restringir `POST/PUT/DELETE /api/weapon-lookups` apenas a `master_admin` (o gestor/administrador do clube/tenant precisa gerenciar suas listas livremente), mantendo sempre a verificação de `visibleClubIds` para isolamento entre tenants.
 
 - **Seleção Automática, Feedback Visual e Validação de Arma em Inscrições e Treinamentos (`src/utils/textSearch.ts`, `src/components/AdminPanel.tsx`, `src/components/CheckoutActivityModal.tsx`)**:
   - **Problema Reportado**: Ao fazer inscrições em lote (Campeonatos/IDSC) ou registrar treinamentos pelo clube, usuários digitavam os dados da arma no campo de busca mas não clicavam no item da lista, fazendo o sistema seguir sem salvar a arma selecionada (`weaponId` vazio ou `selectedWeapon: null` salvo silenciosamente com `weaponId: null` nos treinos).

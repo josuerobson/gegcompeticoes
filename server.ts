@@ -5492,6 +5492,7 @@ app.put('/api/weapons/:id', requireAuth, async (req, res) => {
     permissionStatus,
     registrySystem,
     cpf,
+    athleteId,
     gtExpirationDate,
     clubId,
     ownerType
@@ -5540,6 +5541,23 @@ app.put('/api/weapons/:id', requireAuth, async (req, res) => {
       resolvedCpf = null;
       resolvedGtExpiration = null;
       resolvedClubId = clubId || currentUser.clubId || weapon.clubId || null;
+    } else if (athleteId) {
+      const userRes = await pool.query(
+        `SELECT u.id, u.cpf, u.full_name, u.club_id
+         FROM users u
+         WHERE u.id = $1
+         LIMIT 1`,
+        [athleteId]
+      );
+      if (userRes.rows.length === 0) {
+        return res.status(400).json({ error: 'Atleta não encontrado no sistema.' });
+      }
+      const athlete = userRes.rows[0];
+      resolvedOwnerType = 'atleta';
+      resolvedOwnerId = athlete.id;
+      resolvedCpf = athlete.cpf || cpf || null;
+      resolvedClubId = athlete.club_id || clubId || weapon.clubId || currentUser.clubId || null;
+      resolvedGtExpiration = gtExpirationDate !== undefined ? (gtExpirationDate || null) : (weapon.gtExpirationDate || null);
     } else if (cpf) {
       // Quando for cadastrar/alterar um CPF, tem que vincular a um atleta cadastrado no sistema
       const cleanCpf = String(cpf).replace(/\D/g, '');
@@ -5754,18 +5772,21 @@ app.get('/api/weapon-lookups', async (req, res) => {
 
 const WEAPON_LOOKUP_KINDS = ['classe', 'modelo', 'calibre', 'fabricante', 'tipo_arma', 'permissao_arma'];
 
-app.post('/api/weapon-lookups', requireMasterAdmin, async (req, res) => {
-  const { kind, label } = req.body;
+app.post('/api/weapon-lookups', requireAdmin, async (req, res) => {
+  const { kind } = req.body;
+  const label = String(req.body?.label || '').trim();
   if (!kind || !WEAPON_LOOKUP_KINDS.includes(kind) || !label) {
     return res.status(400).json({ error: 'Informe a lista (kind) e o nome do item.' });
   }
 
+  const currentUser = (req as any).user as User;
   const tenant = (req as any).tenant as Club;
+  const targetClubId = (currentUser.role !== 'master_admin' && currentUser.clubId) ? currentUser.clubId : tenant.id;
   const id = `wlo_${Date.now()}`;
   try {
     const result = await pool.query(
       `INSERT INTO weapon_lookup_options (id, kind, label, created_at, club_id) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-      [id, kind, label, new Date().toISOString().split('T')[0], tenant.id]
+      [id, kind, label, new Date().toISOString().split('T')[0], targetClubId]
     );
     res.status(201).json({ option: mapWeaponLookupOption(result.rows[0]) });
   } catch (err: any) {
@@ -5777,20 +5798,29 @@ app.post('/api/weapon-lookups', requireMasterAdmin, async (req, res) => {
   }
 });
 
-app.put('/api/weapon-lookups/:id', requireMasterAdmin, async (req, res) => {
-  const { label } = req.body;
+app.put('/api/weapon-lookups/:id', requireAdmin, async (req, res) => {
+  const label = String(req.body?.label || '').trim();
   if (!label) {
     return res.status(400).json({ error: 'Informe o nome do item.' });
   }
 
   try {
+    const currentUser = (req as any).user as User;
+    const tenant = (req as any).tenant as Club;
+    const visibleClubIds = await getVisibleClubIds(tenant);
+    const existingRes = await pool.query('SELECT club_id FROM weapon_lookup_options WHERE id = $1', [req.params.id]);
+    if (existingRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Item não encontrado.' });
+    }
+    const existingClubId = existingRes.rows[0].club_id;
+    if (currentUser.role !== 'master_admin' && existingClubId && !visibleClubIds.includes(existingClubId)) {
+      return res.status(403).json({ error: 'Sem permissão para editar este item.' });
+    }
+
     const result = await pool.query(
       `UPDATE weapon_lookup_options SET label = $1 WHERE id = $2 RETURNING *`,
       [label, req.params.id]
     );
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Item não encontrado.' });
-    }
     res.json({ option: mapWeaponLookupOption(result.rows[0]) });
   } catch (err: any) {
     if (err.code === '23505') {
@@ -5801,12 +5831,21 @@ app.put('/api/weapon-lookups/:id', requireMasterAdmin, async (req, res) => {
   }
 });
 
-app.delete('/api/weapon-lookups/:id', requireMasterAdmin, async (req, res) => {
+app.delete('/api/weapon-lookups/:id', requireAdmin, async (req, res) => {
   try {
-    const result = await pool.query('DELETE FROM weapon_lookup_options WHERE id = $1 RETURNING id', [req.params.id]);
-    if (result.rows.length === 0) {
+    const currentUser = (req as any).user as User;
+    const tenant = (req as any).tenant as Club;
+    const visibleClubIds = await getVisibleClubIds(tenant);
+    const existingRes = await pool.query('SELECT club_id FROM weapon_lookup_options WHERE id = $1', [req.params.id]);
+    if (existingRes.rows.length === 0) {
       return res.status(404).json({ error: 'Item não encontrado.' });
     }
+    const existingClubId = existingRes.rows[0].club_id;
+    if (currentUser.role !== 'master_admin' && existingClubId && !visibleClubIds.includes(existingClubId)) {
+      return res.status(403).json({ error: 'Sem permissão para excluir este item.' });
+    }
+
+    await pool.query('DELETE FROM weapon_lookup_options WHERE id = $1', [req.params.id]);
     res.json({ success: true });
   } catch (err) {
     console.error('Delete weapon lookup option database error:', err);
