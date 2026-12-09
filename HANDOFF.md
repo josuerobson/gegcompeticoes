@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(pwa): recarregamento automático em todos os navegadores ao publicar nova versão` |
-| Data/hora | 2026-12-09T15:18:00-03:00 |
+| Mensagem | `feat(feed): novo layout do Ranking em Destaque com placas metálicas de 1º a 5º lugar` |
+| Data/hora | 2026-12-09T17:52:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,11 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Novo Layout do Ranking em Destaque com Placas Metálicas (`src/components/FeedView.tsx`, `public/ranking-badges/rank-1.png`..`rank-5.png`)**:
+  - **Solicitação do Usuário**: Atualizar o card `Ranking em Destaque` no Feed para o formato visual com placas metálicas de `1º` a `5º Lugar` (ouro, prata, bronze, azul e verde), exibindo a foto do atleta encaixada dentro da moldura circular de cada placa, nome completo, `@username` e pontuação à direita.
+  - **Solução Implementada**: Extraídas e recortadas com cantos arredondados transparentes as 5 placas individuais em `public/ranking-badges/rank-1.png` a `rank-5.png`. Em `RankingHighlightCard` (`src/components/FeedView.tsx`), cada posição de 1º a 5º renderiza a placa correspondente com o avatar circular posicionado via coordenadas percentuais (`RANK_BADGE_CONFIG`) exatamente sobre o aro metálico, além de linha pontilhada separadora, nome completo sem truncamento agressivo e clique para abrir o perfil do atleta (`onViewProfile`). Posições > 5 mantêm o badge em pílula como fallback.
+  - **O que NÃO fazer no futuro**: Não alterar as proporções (`aspect-[314/226]`) ou as coordenadas de `RANK_BADGE_CONFIG` sem recalibrar o encaixe circular sobre as imagens em `public/ranking-badges/`.
 
 - **Recarregamento Automático dos Navegadores Após Novo Deploy (`server.ts`, `src/main.tsx`, `public/sw.js`)**:
   - **Solicitação do Usuário**: Garantir que todos os navegadores (desktop e mobile) carreguem automaticamente uma nova atualização publicada sem que o usuário precise atualizar manualmente.

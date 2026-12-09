@@ -421,6 +421,14 @@ function RankingHighlightCard({ currentUser, onViewProfile }: { currentUser: Use
   const current = highlights[order[currentIdx]];
   if (!current) return null;
 
+  const RANK_BADGE_CONFIG: Record<number, { src: string; left: string; top: string; width: string }> = {
+    1: { src: '/ranking-badges/rank-1.png', left: '8.8%', top: '22.8%', width: '38.2%' },
+    2: { src: '/ranking-badges/rank-2.png', left: '8.6%', top: '21.5%', width: '38.2%' },
+    3: { src: '/ranking-badges/rank-3.png', left: '8.6%', top: '21.8%', width: '38.2%' },
+    4: { src: '/ranking-badges/rank-4.png', left: '9.0%', top: '21.8%', width: '37.2%' },
+    5: { src: '/ranking-badges/rank-5.png', left: '9.2%', top: '22.0%', width: '37.2%' },
+  };
+
   const medalStyle = (rank: number) => {
     if (rank <= 3) return 'bg-emerald-100 text-emerald-700 border-emerald-300';
     return 'bg-blue-50 text-blue-700 border-blue-200';
@@ -530,15 +538,15 @@ function RankingHighlightCard({ currentUser, onViewProfile }: { currentUser: Use
   const currentComments = commentsByKey[current.highlightKey] || [];
 
   return (
-    <div className="bg-gradient-to-br from-blue-950 to-slate-900 text-white rounded-xl shadow-sm border border-blue-900/40 p-4 space-y-3 overflow-hidden relative">
-      <div className="absolute -right-4 -top-4 opacity-10">
+    <div className="bg-gradient-to-br from-[#0f172a] via-[#111c3a] to-[#0b132b] text-white rounded-2xl shadow-md border border-blue-900/40 p-4 space-y-3 overflow-hidden relative">
+      <div className="absolute -right-4 -top-4 opacity-10 pointer-events-none">
         <Trophy className="w-28 h-28" />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-y-2 relative">
         <div className="flex items-center gap-1.5">
           <Medal className="w-4 h-4 text-amber-400" />
-          <span className="text-[10px] font-bold uppercase tracking-widest text-amber-400">Ranking em Destaque</span>
+          <span className="text-[11px] font-bold uppercase tracking-widest text-amber-400">Ranking em Destaque</span>
         </div>
         {order.length > 1 && (
           <div className="flex items-center gap-1.5 w-full sm:w-auto justify-center sm:justify-end">
@@ -576,35 +584,68 @@ function RankingHighlightCard({ currentUser, onViewProfile }: { currentUser: Use
         )}
       </div>
 
-      <div className="text-xs text-slate-300 relative">
-        <span className="font-semibold text-white">{current.championshipTitle}</span>
-        {current.stageTitle && <span> {'>'} {current.stageTitle}</span>}
-        <span> {'>'} <span className="text-sky-300 font-semibold">{current.modalityName}</span></span>
+      <div className="border-b border-dotted border-white/25 relative" />
+
+      <div className="text-xs sm:text-[13px] text-slate-200 relative leading-snug">
+        <span className="font-bold text-white">{current.championshipTitle}</span>
+        {current.stageTitle && <span className="font-semibold text-white"> {'>'} {current.stageTitle}</span>}
+        <span> {'>'} <span className="text-sky-400 font-bold">{current.modalityName}</span></span>
       </div>
 
-      <div className="space-y-1.5 relative">
-        {current.positions.map(p => (
-          <div key={p.rank} className="flex items-center gap-2.5 bg-white/5 rounded-lg p-2">
-            <div className={`h-6 px-2 rounded-full border flex items-center justify-center text-[9px] font-bold shrink-0 whitespace-nowrap ${medalStyle(p.rank)}`}>
-              {p.rank}º Lugar
+      <div className="space-y-2.5 relative">
+        {current.positions.map(p => {
+          const badge = RANK_BADGE_CONFIG[p.rank];
+          return (
+            <div
+              key={p.rank}
+              onClick={() => onViewProfile(p.username)}
+              className="flex items-center gap-3 bg-[#1a274c]/80 hover:bg-[#1f2f5c]/90 border border-white/[0.06] rounded-xl px-2.5 py-2 sm:px-3 sm:py-2.5 transition cursor-pointer"
+            >
+              {badge ? (
+                <div className="relative w-[92px] sm:w-[108px] aspect-[314/226] shrink-0 select-none">
+                  <img
+                    src={badge.src}
+                    alt={`${p.rank}º Lugar`}
+                    className="w-full h-full object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.45)]"
+                    draggable={false}
+                  />
+                  <img
+                    src={p.avatarUrl}
+                    alt={p.username}
+                    style={{ left: badge.left, top: badge.top, width: badge.width }}
+                    className="absolute aspect-square rounded-full object-cover shadow-inner"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
+                    }}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className={`h-6 px-2 rounded-full border flex items-center justify-center text-[9px] font-bold shrink-0 whitespace-nowrap ${medalStyle(p.rank)}`}>
+                    {p.rank}º Lugar
+                  </div>
+                  <img
+                    src={p.avatarUrl}
+                    alt={p.username}
+                    className="w-7 h-7 rounded-full object-cover border border-white/20 shrink-0"
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
+                    }}
+                  />
+                </>
+              )}
+              <div className="min-w-0 flex-1">
+                <span className="text-[13px] sm:text-sm font-bold text-white block leading-snug break-words">{p.fullName}</span>
+                <span className="text-[11px] sm:text-xs text-slate-400 block truncate mt-0.5">@{p.username}</span>
+              </div>
+              <span className="text-[13px] sm:text-[15px] font-extrabold text-amber-400 font-mono shrink-0 whitespace-nowrap">{p.totalScore} pts</span>
             </div>
-            <img
-              src={p.avatarUrl}
-              alt={p.username}
-              className="w-7 h-7 rounded-full object-cover border border-white/20 shrink-0"
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.onerror = null;
-                e.currentTarget.src = "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
-              }}
-            />
-            <div className="min-w-0 flex-1">
-              <span className="text-xs font-semibold block truncate">{p.fullName}</span>
-              <span className="text-[10px] text-slate-400">@{p.username}</span>
-            </div>
-            <span className="text-xs font-bold text-amber-300 font-mono shrink-0">{p.totalScore} pts</span>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="flex items-center gap-4 pt-1 relative border-t border-white/10 mt-1 pt-2.5">
