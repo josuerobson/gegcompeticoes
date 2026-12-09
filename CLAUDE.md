@@ -38,6 +38,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Painel Diretor module status (as of 2026-12-09)
 
 Real (backed by actual DB tables/endpoints, tested end-to-end):
+- **Atualização Automática no Navegador (`server.ts`, `src/main.tsx`, `public/sw.js`)**: endpoint `GET /api/version` (hash de `dist/index.html`, `no-store`), `index.html` sem cache HTTP em `express.static(distPath)` e polling/focus/`visibilitychange` + `vite:preloadError` em `src/main.tsx` com trava anti-loop para recarregar automaticamente após novos deploys.
 - **Templates de Carteirinha (`ClubTemplatesManager.tsx`, `MemberProfile.tsx`)**: adicionado token dedicado `{DATA_FILIACAO}` (mapeado para `clubAffiliationDate || memberSince || createdAt` via `formatDisplayDate`), separado de `{DATA_VALIDADE}` (`signatureExpiry`), e corrigido `handleSave` para enviar `templateType: activeTab` em `POST /api/club-templates`.
 - **Gerenciamento de Listas de Armas (Classe, Modelo, Calibre, Fabricante) e Nova Aba "Vincular / Desvincular Armas" (`AdminPanel.tsx`, `App.tsx`, `server.ts`)**:
   - **Listas de Armas Liberadas para Administradores (`requireAdmin`)**: endpoints `POST /api/weapon-lookups`, `PUT /api/weapon-lookups/:id` e `DELETE /api/weapon-lookups/:id` atualizados de `requireMasterAdmin` para `requireAdmin` com isolamento de tenant via `getVisibleClubIds`, permitindo que administradores adicionem, editem e removam livremente opções de `Classe`, `Modelo`, `Calibre`, `Fabricante`, `Arma é` e `Status de permissão`.

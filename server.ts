@@ -2137,6 +2137,29 @@ app.post('/api/idsc/registrations/:id/result', requireAdmin, async (req, res) =>
 // API ROUTES
 // ==========================================
 
+// 0. App Build Version (for automatic client reload after deploys)
+const APP_BOOT_ID = crypto.randomBytes(6).toString('hex');
+const resolveAppVersion = (): string => {
+  if (process.env.NODE_ENV !== 'production') return 'dev';
+  try {
+    const indexHtmlPath = path.join(process.cwd(), 'dist', 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
+      return crypto.createHash('sha256').update(fs.readFileSync(indexHtmlPath)).digest('hex').slice(0, 16);
+    }
+  } catch {
+    // fallback below
+  }
+  return APP_BOOT_ID;
+};
+const APP_VERSION = resolveAppVersion();
+
+app.get('/api/version', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.json({ version: APP_VERSION });
+});
+
 // 1. Session & Auth Endpoints
 app.get('/api/auth/me', (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -12699,8 +12722,8 @@ async function startServer() {
     const distPath = path.join(process.cwd(), 'dist');
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
-        // Arquivos de service worker e manifest nunca devem ficar em cache HTTP duradouro
-        if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
+        // Arquivos HTML, service worker e manifest nunca devem ficar em cache HTTP duradouro
+        if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.json')) {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           res.setHeader('Pragma', 'no-cache');
           res.setHeader('Expires', '0');

@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix(carteirinha): separa token {DATA_FILIACAO} de {DATA_VALIDADE} e corrige salvamento de templates` |
-| Data/hora | 2026-12-09T14:46:00-03:00 |
+| Mensagem | `feat(pwa): recarregamento automático em todos os navegadores ao publicar nova versão` |
+| Data/hora | 2026-12-09T15:18:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Recarregamento Automático dos Navegadores Após Novo Deploy (`server.ts`, `src/main.tsx`, `public/sw.js`)**:
+  - **Solicitação do Usuário**: Garantir que todos os navegadores (desktop e mobile) carreguem automaticamente uma nova atualização publicada sem que o usuário precise atualizar manualmente.
+  - **Causa Anterior**: `src/main.tsx` dependia apenas de `controllerchange` do Service Worker (que só dispara quando `public/sw.js` muda byte a byte), e `express.static(distPath)` em `server.ts` não aplicava `no-cache, no-store, must-revalidate` em `index.html` servido diretamente na raiz `/`.
+  - **Solução Implementada**:
+    1. Criado `GET /api/version` em `server.ts` (com `Cache-Control: no-store`) retornando o hash SHA-256 de `dist/index.html` em produção (e `'dev'` em desenvolvimento para não interferir no HMR).
+    2. Adicionado `filePath.endsWith('index.html')` aos headers `no-cache, no-store, must-revalidate` em `express.static(distPath)` (`server.ts`).
+    3. Em `src/main.tsx`, adicionada checagem periódica (a cada 2 minutos), em `focus` e em `visibilitychange` contra `/api/version` + listener `vite:preloadError`, limpando o `CacheStorage` e recarregando a página automaticamente quando a versão muda (com trava em `sessionStorage` de 30s para impedir loops de reload). Bump de `CACHE_NAME` para `gg-competicoes-v7` em `public/sw.js`.
+  - **O que NÃO fazer no futuro**: Não retornar versão aleatória por requisição em `/api/version` (deve ser fixa por build/boot) nem remover `Cache-Control: no-store` de `/api/version` e `index.html`.
 
 - **Separação entre `{DATA_FILIACAO}` e `{DATA_VALIDADE}` nos Templates de Carteirinha e Correção de Salvamento (`ClubTemplatesManager.tsx`, `MemberProfile.tsx`)**:
   - **Problema Reportado**: A carteirinha do clube exibia uma data futura (ex: `01/09/2030`) no campo `DATA DE FILIAÇÃO:`.
