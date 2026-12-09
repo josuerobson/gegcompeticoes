@@ -793,11 +793,13 @@ export default function MemberProfile({
 
   const replaceMemberToken = (text: string) => {
     const userClub = clubs.find(c => c.id === selectedUser.clubId);
+    const affiliationDate = selectedUser.clubAffiliationDate || selectedUser.memberSince || (selectedUser as any).createdAt;
     return text
       .replace(/{NOME_ATLETA}/g, (selectedUser.fullName || selectedUser.username).toUpperCase())
       .replace(/{CPF_ATLETA}/g, selectedUser.cpf || '000.000.000-00')
       .replace(/{RG_ATLETA}/g, selectedUser.rg || '00.000.000-0')
       .replace(/{CR_ATLETA}/g, selectedUser.crNumber || '123456')
+      .replace(/{DATA_FILIACAO}/g, affiliationDate ? formatDisplayDate(affiliationDate, '-') : '-')
       .replace(/{DATA_VALIDADE}/g, selectedUser.signatureExpiry ? formatDisplayDate(selectedUser.signatureExpiry, '31/12/2026') : '31/12/2026')
       .replace(/{CADASTRO_NUMERO}/g, selectedUser.id.slice(-5).toUpperCase() || '00123')
       .replace(/{NOME_CLUBE}/g, (userClub?.name || 'G&G CLUBE DE TIRO').toUpperCase())

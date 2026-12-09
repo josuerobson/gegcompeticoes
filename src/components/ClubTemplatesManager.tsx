@@ -446,7 +446,8 @@ const VARIABLE_TOKENS = [
   { token: '{RG_ATLETA}', label: 'RG Atleta' },
   { token: '{CR_ATLETA}', label: 'CR Atleta' },
   { token: '{CADASTRO_NUMERO}', label: 'Número de Cadastro' },
-  { token: '{DATA_VALIDADE}', label: 'Data de Validade/Filiação' },
+  { token: '{DATA_FILIACAO}', label: 'Data de Filiação ao Clube' },
+  { token: '{DATA_VALIDADE}', label: 'Data de Validade (Anuidade)' },
   { token: '{NOME_CLUBE}', label: 'Nome do Clube' },
   { token: '{CAMPEONATO}', label: 'Campeonato' },
   { token: '{ETAPA}', label: 'Etapa' },
@@ -557,7 +558,7 @@ export function ClubTemplatesManager({ currentUser, clubs }: ClubTemplatesManage
         },
         body: JSON.stringify({
           clubId: selectedClubId,
-          activeTab: activeTab,
+          templateType: activeTab,
           backgroundUrl: bgUrl,
           bodyTemplate: JSON.stringify(elements),
           layoutConfig: { elements }
@@ -663,6 +664,7 @@ export function ClubTemplatesManager({ currentUser, clubs }: ClubTemplatesManage
       .replace(/{CPF_ATLETA}/g, '123.456.789-00')
       .replace(/{RG_ATLETA}/g, 'MG-12.345.678')
       .replace(/{CR_ATLETA}/g, '572103')
+      .replace(/{DATA_FILIACAO}/g, '15/03/2022')
       .replace(/{DATA_VALIDADE}/g, '31/12/2026')
       .replace(/{CADASTRO_NUMERO}/g, '00123')
       .replace(/{NOME_CLUBE}/g, selectedClub?.name || 'Clube de Tiro & Caça Aranãs Ltda')

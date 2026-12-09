@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(weapons): gerenciamento de listas (classe/modelo/calibre/fabricante) por admins e aba vincular/desvincular armas` |
-| Data/hora | 2026-12-09T10:43:00-03:00 |
+| Mensagem | `fix(carteirinha): separa token {DATA_FILIACAO} de {DATA_VALIDADE} e corrige salvamento de templates` |
+| Data/hora | 2026-12-09T14:46:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,12 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Separação entre `{DATA_FILIACAO}` e `{DATA_VALIDADE}` nos Templates de Carteirinha e Correção de Salvamento (`ClubTemplatesManager.tsx`, `MemberProfile.tsx`)**:
+  - **Problema Reportado**: A carteirinha do clube exibia uma data futura (ex: `01/09/2030`) no campo `DATA DE FILIAÇÃO:`.
+  - **Causa Raiz**: `VARIABLE_TOKENS` em `ClubTemplatesManager.tsx` possuía apenas `{DATA_VALIDADE}` rotulado como `'Data de Validade/Filiação'`, e `replaceMemberToken` em `MemberProfile.tsx` substituía `{DATA_VALIDADE}` por `selectedUser.signatureExpiry` (data futura de validade/anuidade), sem existir um token dedicado para `clubAffiliationDate`. Além disso, `handleSave` em `ClubTemplatesManager.tsx` enviava `activeTab` em vez de `templateType` para `POST /api/club-templates`.
+  - **Solução Implementada**: Criado o token `{DATA_FILIACAO}` em `ClubTemplatesManager.tsx` (separado de `{DATA_VALIDADE}`) e mapeado em `replaceMemberToken` (`MemberProfile.tsx`) para `selectedUser.clubAffiliationDate || selectedUser.memberSince || createdAt` via `formatDisplayDate`. Corrigido também o payload de `handleSave` (`templateType: activeTab`).
+  - **O que NÃO fazer no futuro**: Não reutilizar `{DATA_VALIDADE}` (`signatureExpiry`) para representar data de filiação ao clube; manter `{DATA_FILIACAO}` e `{DATA_VALIDADE}` distintos.
 
 - **Cadastro Livre de Classe/Modelo/Calibre/Fabricante por Administradores e Nova Aba "Vincular / Desvincular Armas" (`AdminPanel.tsx`, `App.tsx`, `server.ts`)**:
   - **Solicitação do Usuário**:
