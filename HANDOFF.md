@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat(feed): novo layout do Ranking em Destaque com placas metálicas de 1º a 5º lugar` |
-| Data/hora | 2026-12-09T17:52:00-03:00 |
+| Mensagem | `fix: corrige divergencia de armas nas habitualidades do perfil do atleta` |
+| Data/hora | 2026-12-12T18:05:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,16 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Correção da Divergência de Armas nas Habitualidades do Perfil do Atleta (`server.ts`, `src/types.ts`, `MemberProfile.tsx`, `ClubReportsViewer.tsx`)**:
+  - **Problema Reportado**: Ao baixar as habitualidades pelo painel do clube (`ClubReportsViewer.tsx`), todas as armas vinham corretas; porém, ao logar no perfil do atleta (`MemberProfile.tsx`), a quantidade de habitualidades batia, mas apareciam armas incorretas ou que o atleta nunca havia usado.
+  - **Causa Raiz**:
+    1. `GET /api/weapons` para atletas comuns (`role === 'member'`) retorna apenas armas próprias (`owner_id = currentUser.id`) e do seu clube (`owner_id = currentUser.clubId` ou `club_id = currentUser.clubId AND owner_cpf IS NULL`), omitindo armas de terceiros (`terceiro`), armas de outros clubes ou armas pendentes usadas em competições. Diferente de `GET /api/trainings`, `GET /api/registrations` não fazia `LEFT JOIN weapons` para incluir `selectedWeapon`.
+    2. Em `MemberProfile.tsx` e `ClubReportsViewer.tsx`, quando `weapons.find(wpn => wpn.id === reg.weaponId)` retornava `undefined`, o código caía no fallback `weapons.find(wpn => wpn.legacyId === (reg as any).weaponLegacyId)`. Como `weaponLegacyId` não existe em `Registration`/`TrainingSession`, o valor era `undefined`, casando `undefined === undefined` com a primeira arma sem `legacyId` presente em `weapons` — mantendo a contagem igual, mas trocando a arma exibida.
+  - **Solução Implementada**:
+    1. `GET /api/registrations` (`server.ts`) agora executa `LEFT JOIN weapons w ON w.id = r.weapon_id` e `mapRegistration` preenche `selectedWeapon` (mesmo padrão de `mapTraining` e `Registration` em `src/types.ts`).
+    2. Em `MemberProfile.tsx` e `ClubReportsViewer.tsx`, a resolução da arma prioriza `reg.selectedWeapon` / `t.selectedWeapon` e foi removido o fallback `legacyId === weaponLegacyId`.
+  - **O que NÃO fazer no futuro**: Nunca usar fallback de comparação por campo opcional sem verificar `!= null` antes (para evitar `undefined === undefined`), e sempre retornar `selectedWeapon` nas consultas de atividades/inscrições para que o perfil do atleta não dependa do escopo restrito de `GET /api/weapons`.
 
 - **Novo Layout do Ranking em Destaque com Placas Metálicas (`src/components/FeedView.tsx`, `public/ranking-badges/rank-1.png`..`rank-5.png`)**:
   - **Solicitação do Usuário**: Atualizar o card `Ranking em Destaque` no Feed para o formato visual com placas metálicas de `1º` a `5º Lugar` (ouro, prata, bronze, azul e verde), exibindo a foto do atleta encaixada dentro da moldura circular de cada placa, nome completo, `@username` e pontuação à direita.

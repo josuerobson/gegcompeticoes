@@ -176,7 +176,7 @@ export default function ClubReportsViewer({
       if (isNaN(rawDate.getTime())) return;
       if (rawDate < sDate || rawDate > eDate) return;
 
-      const w = t.selectedWeapon || (t.weaponId ? (weapons.find(wpn => wpn.id === t.weaponId) || weapons.find(wpn => (wpn as any).legacyId === (t as any).weaponLegacyId)) : undefined);
+      const w = t.selectedWeapon || (t.weaponId ? weapons.find(wpn => wpn.id === t.weaponId) : undefined);
       if (!w || !w.model || w.model.toLowerCase().includes('não identificada') || w.model.toLowerCase().includes('arma cadastrada')) {
         return;
       }
@@ -255,7 +255,7 @@ export default function ClubReportsViewer({
       if (isNaN(rawDate.getTime())) return;
       if (rawDate < sDate || rawDate > eDate) return;
 
-      const w = reg?.weaponId ? (weapons.find(wpn => wpn.id === reg.weaponId) || weapons.find(wpn => (wpn as any).legacyId === (reg as any).weaponLegacyId)) : undefined;
+      const w = reg?.selectedWeapon || (reg?.weaponId ? weapons.find(wpn => wpn.id === reg.weaponId) : undefined);
       if (!w || !w.model || w.model.toLowerCase().includes('não identificada') || w.model.toLowerCase().includes('arma cadastrada')) return;
 
       let shotsCount: number | null = null;
@@ -335,7 +335,7 @@ export default function ClubReportsViewer({
       const champ = championships.find(c => c.id === reg.championshipId);
       const stage = stages.find(st => st.id === reg.stageId);
 
-      const w = reg.weaponId ? (weapons.find(wpn => wpn.id === reg.weaponId) || weapons.find(wpn => (wpn as any).legacyId === (reg as any).weaponLegacyId)) : undefined;
+      const w = reg.selectedWeapon || (reg.weaponId ? weapons.find(wpn => wpn.id === reg.weaponId) : undefined);
       if (!w || !w.model || w.model.toLowerCase().includes('não identificada') || w.model.toLowerCase().includes('arma cadastrada')) return;
 
       let shotsCount: number | null = null;

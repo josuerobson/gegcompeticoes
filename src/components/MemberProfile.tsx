@@ -1871,7 +1871,7 @@ export default function MemberProfile({
       // Arma REAL obrigatória — NUNCA INVENTAR
       // Se não houver arma real cadastrada vinculada, o registro é descartado
       const w = t.selectedWeapon
-        || (t.weaponId ? (weapons.find(wpn => wpn.id === t.weaponId) || weapons.find(wpn => (wpn as any).legacyId === (t as any).weaponLegacyId)) : undefined);
+        || (t.weaponId ? weapons.find(wpn => wpn.id === t.weaponId) : undefined);
 
       if (!w || !w.model || w.model.toLowerCase().includes('não identificada') || w.model.toLowerCase().includes('arma cadastrada')) {
         return;
@@ -1970,9 +1970,8 @@ export default function MemberProfile({
       if (rawDate < startDate || rawDate > endDate) return;
 
       // Arma REAL obrigatória — NUNCA INVENTAR
-      const w = reg?.weaponId
-        ? (weapons.find(wpn => wpn.id === reg.weaponId) || weapons.find(wpn => wpn.legacyId === (reg as any).weaponLegacyId))
-        : undefined;
+      const w = reg?.selectedWeapon
+        || (reg?.weaponId ? weapons.find(wpn => wpn.id === reg.weaponId) : undefined);
 
       if (!w || !w.model || w.model.toLowerCase().includes('não identificada') || w.model.toLowerCase().includes('arma cadastrada')) {
         return;
@@ -2072,9 +2071,8 @@ export default function MemberProfile({
       const stage = stages.find(st => st.id === reg.stageId);
 
       // Arma REAL obrigatória — NUNCA INVENTAR
-      const w = reg.weaponId
-        ? (weapons.find(wpn => wpn.id === reg.weaponId) || weapons.find(wpn => (wpn as any).legacyId === (reg as any).weaponLegacyId))
-        : undefined;
+      const w = reg.selectedWeapon
+        || (reg.weaponId ? weapons.find(wpn => wpn.id === reg.weaponId) : undefined);
       if (!w || !w.model || w.model.toLowerCase().includes('não identificada') || w.model.toLowerCase().includes('arma cadastrada')) {
         return;
       }

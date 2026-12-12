@@ -632,6 +632,18 @@ function mapRegistration(r: any): Registration {
     manualPaymentMethod: r.manual_payment_method || undefined,
     manualPaymentNote: r.manual_payment_note || undefined,
     manualPaidByUserId: r.manual_paid_by_user_id || undefined,
+    selectedWeapon: r.w_model ? {
+      id: r.weapon_id,
+      model: r.w_model,
+      weaponNumber: r.w_weapon_number || undefined,
+      serialNumber: r.w_serial_number || undefined,
+      sigmaNumber: r.w_sigma_number || undefined,
+      caliber: r.w_caliber || undefined,
+      manufacturer: r.w_manufacturer || undefined,
+      weaponClass: r.w_weapon_class || undefined,
+      permissionStatus: r.w_permission_status || undefined,
+      ownerId: r.w_owner_id || undefined,
+    } as any : undefined,
   };
 }
 
@@ -4642,14 +4654,22 @@ app.get('/api/registrations', requireAuth, async (req, res) => {
   
   try {
     let regsRes;
+    const regBaseSelect = `
+      SELECT r.*,
+             w.model as w_model, w.weapon_number as w_weapon_number, w.serial_number as w_serial_number,
+             w.sigma_number as w_sigma_number, w.caliber as w_caliber, w.manufacturer as w_manufacturer,
+             w.class as w_weapon_class, w.permission_status as w_permission_status, w.owner_id as w_owner_id
+      FROM registrations r
+      LEFT JOIN weapons w ON w.id = r.weapon_id
+    `;
     if (currentUser.role === 'master_admin') {
-      regsRes = await pool.query('SELECT * FROM registrations');
+      regsRes = await pool.query(regBaseSelect);
     } else if (ADMIN_ROLES.includes(currentUser.role)) {
       const tenant = (req as any).tenant as Club;
       const visibleClubIds = await getVisibleClubIds(tenant);
-      regsRes = await pool.query('SELECT * FROM registrations WHERE club_id = ANY($1)', [visibleClubIds]);
+      regsRes = await pool.query(`${regBaseSelect} WHERE r.club_id = ANY($1)`, [visibleClubIds]);
     } else {
-      regsRes = await pool.query('SELECT * FROM registrations WHERE user_id = $1', [currentUser.id]);
+      regsRes = await pool.query(`${regBaseSelect} WHERE r.user_id = $1`, [currentUser.id]);
     }
     const registrations = regsRes.rows.map(mapRegistration);
     res.json({ registrations });

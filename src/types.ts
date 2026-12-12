@@ -355,6 +355,7 @@ export interface Registration {
   stageId: string;
   weaponId: string;
   weaponSource?: WeaponSource | string;
+  selectedWeapon?: Weapon;
   crNumber: string;
   paymentMethod: 'pix' | 'credit_card' | 'debit_card' | 'ticket' | 'account_money' | 'bank_transfer' | 'cash' | 'manual' | 'other';
   paymentStatus: 'pending' | 'approved' | 'rejected';
