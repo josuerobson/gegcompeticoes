@@ -1476,44 +1476,60 @@ app.post('/api/multi-championships/:id/register', requireAuth, async (req, res) 
       return res.status(400).json({ error: 'Pagamentos via PIX (Sicoob) ainda não foram configurados pelo clube responsável por este multicampeonato. Avise a diretoria.' });
     }
 
-    const client = await pool.connect();
-    const createdRegs: Registration[] = [];
+    const itemsToInsert: Array<{ item: typeof targetItems[number]; isReinscricao: boolean; regId: string; champTitle: string }> = [];
     const champTitles: string[] = [];
     let totalValor = 0;
+
+    for (const item of targetItems) {
+      const champRow = await pool.query('SELECT * FROM championships WHERE id=$1', [item.championshipId]);
+      if (champRow.rows.length === 0) continue;
+
+      const existing = await pool.query(
+        "SELECT 1 FROM registrations WHERE championship_id=$1 AND user_id=$2 AND stage_id=$3 AND modality_id=$4 AND COALESCE(weapon_id, '') = COALESCE($5, '')",
+        [item.championshipId, currentUser.id, item.stageId, modalityId, weaponId || '']
+      );
+      const isReinscricao = existing.rows.length > 0;
+      const regId = `reg_multi_${Date.now()}_${item.championshipId.slice(-6)}_${Math.random().toString(36).substring(2, 5)}`;
+      const champTitle = champRow.rows[0].title;
+      itemsToInsert.push({ item, isReinscricao, regId, champTitle });
+      champTitles.push(champTitle);
+      totalValor += Number(valorUnitario);
+    }
+
+    if (itemsToInsert.length === 0) {
+      return res.status(400).json({ error: 'Nenhum campeonato válido encontrado no pacote.' });
+    }
+
+    // Gera a cobrança PIX ANTES de gravar no banco — se o Sicoob falhar,
+    // nenhuma inscrição órfã/duplicada é criada.
+    const cob = await createOrUpdateCob(sicoobConfig, {
+      txid: txId,
+      valor: totalValor,
+      devedorNome: currentUser.fullName,
+      devedorCpf: currentUser.cpf,
+      solicitacaoPagador: `Multicampeonato - ${champTitles.join(' + ')}`.slice(0, 140),
+    });
+
+    const client = await pool.connect();
+    const createdRegs: Registration[] = [];
     try {
       await client.query('BEGIN');
 
-      for (const item of targetItems) {
-        const champRow = await client.query('SELECT * FROM championships WHERE id=$1', [item.championshipId]);
-        if (champRow.rows.length === 0) continue;
-
-        // Reinscrição é permitida (igual ao fluxo de campeonato individual/normal): se o
-        // atleta já tem inscrição nesta etapa do pacote, a nova inscrição é registrada
-        // como 'reinscrição' para rastreamento, mas o valor cobrado é SEMPRE o do
-        // multicampeonato — o pacote não tem um valor de reinscrição próprio.
-        const existing = await client.query(
-          "SELECT 1 FROM registrations WHERE championship_id=$1 AND user_id=$2 AND stage_id=$3 AND modality_id=$4 AND COALESCE(weapon_id, '') = COALESCE($5, '')",
-          [item.championshipId, currentUser.id, item.stageId, modalityId, weaponId || '']
-        );
-        const isReinscricao = existing.rows.length > 0;
-
-        const regId = `reg_multi_${Date.now()}_${item.championshipId.slice(-6)}_${Math.random().toString(36).substring(2, 5)}`;
+      for (const entry of itemsToInsert) {
         await client.query(
           `INSERT INTO registrations (
             id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
             payment_method, payment_status, completion_status, registered_at, tx_id,
             disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
-            multi_championship_id, payment_gateway
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending','pending',$11,$12,false,0,$13,$14,$15,$16,$17,'sicoob')`,
+            multi_championship_id, payment_gateway, pix_copia_e_cola
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending','pending',$11,$12,false,0,$13,$14,$15,$16,$17,'sicoob',$18)`,
           [
-            regId, item.championshipId, currentUser.id, currentUser.clubId || null, modalityId, item.stageId, weaponId, resolvedWeaponSource, crNumber,
+            entry.regId, entry.item.championshipId, currentUser.id, currentUser.clubId || null, modalityId, entry.item.stageId, weaponId, resolvedWeaponSource, crNumber,
             paymentMethod, new Date().toISOString(), txId, currentUser.id,
-            isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId
+            entry.isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId, cob.pixCopiaECola
           ]
         );
-        createdRegs.push({ id: regId, championshipId: item.championshipId } as Registration);
-        champTitles.push(champRow.rows[0].title);
-        totalValor += Number(valorUnitario);
+        createdRegs.push({ id: entry.regId, championshipId: entry.item.championshipId } as Registration);
       }
 
       await client.query(
@@ -1527,19 +1543,6 @@ app.post('/api/multi-championships/:id/register', requireAuth, async (req, res) 
     } finally {
       client.release();
     }
-
-    if (createdRegs.length === 0) {
-      return res.status(400).json({ error: 'Nenhum campeonato válido encontrado no pacote.' });
-    }
-
-    const cob = await createOrUpdateCob(sicoobConfig, {
-      txid: txId,
-      valor: totalValor,
-      devedorNome: currentUser.fullName,
-      devedorCpf: currentUser.cpf,
-      solicitacaoPagador: `Multicampeonato - ${champTitles.join(' + ')}`.slice(0, 140),
-    });
-    await pool.query('UPDATE registrations SET pix_copia_e_cola = $1 WHERE tx_id = $2', [cob.pixCopiaECola, txId]);
 
     res.status(201).json({
       success: true,
@@ -1599,7 +1602,10 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
         try {
           const userRes = await client.query('SELECT club_id, sex, full_name, cpf FROM users WHERE id = $1', [athlete.userId]);
           if (userRes.rows.length === 0) throw new Error('Atleta não encontrado.');
-          const athleteWeaponSource = parseWeaponSource(athlete.weaponSource) || 'propria';
+          const athleteWeaponSource = parseWeaponSource(athlete.weaponSource);
+        if (!athleteWeaponSource) {
+          throw new Error('Origem da arma (própria, clube ou terceiro) é obrigatória.');
+        }
           if (athleteWeaponSource === 'terceiro') {
             const tpErr = await validateThirdPartyWeapon(client, athlete.weaponId, athlete.userId, userRes.rows[0].cpf);
             if (tpErr) throw new Error(tpErr);
@@ -1965,11 +1971,6 @@ app.post('/api/idsc/courses/:id/register', requireAuth, async (req, res) => {
     const id = `idsc_reg_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const valorPago = champ ? Number(champ.individual_registration_fee) : 0;
     const txId = generateSicoobTxId();
-    const result = await pool.query(
-      `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, tx_id, payment_gateway)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,'sicoob') RETURNING *`,
-      [id, courseId, currentUser.id, currentUser.clubId || null, weaponId, resolvedWeaponSource, crNumber || currentUser.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, paymentMethod || 'pix', txId]
-    );
 
     const cob = await createOrUpdateCob(sicoobConfig, {
       txid: txId,
@@ -1978,7 +1979,12 @@ app.post('/api/idsc/courses/:id/register', requireAuth, async (req, res) => {
       devedorCpf: currentUser.cpf,
       solicitacaoPagador: `Inscrição IDSC - ${courseRes.rows[0].name}`.slice(0, 140),
     });
-    await pool.query('UPDATE idsc_registrations SET pix_copia_e_cola = $1 WHERE id = $2', [cob.pixCopiaECola, id]);
+
+    const result = await pool.query(
+      `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, tx_id, payment_gateway, pix_copia_e_cola)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending',$12,'sicoob',$13) RETURNING *`,
+      [id, courseId, currentUser.id, currentUser.clubId || null, weaponId, resolvedWeaponSource, crNumber || currentUser.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, paymentMethod || 'pix', txId, cob.pixCopiaECola]
+    );
 
     res.status(201).json({ idscRegistration: mapIdscRegistration(result.rows[0]), pixCopiaECola: cob.pixCopiaECola, txId });
   } catch (err: any) {
@@ -2008,7 +2014,10 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
       try {
         const userRes = await pool.query('SELECT club_id, full_name, cpf FROM users WHERE id = $1', [athlete.userId]);
         if (userRes.rows.length === 0) throw new Error('Atleta não encontrado.');
-        const athleteWeaponSource = parseWeaponSource(athlete.weaponSource) || 'propria';
+        const athleteWeaponSource = parseWeaponSource(athlete.weaponSource);
+        if (!athleteWeaponSource) {
+          throw new Error('Origem da arma (própria, clube ou terceiro) é obrigatória.');
+        }
         if (athleteWeaponSource === 'terceiro') {
           const tpErr = await validateThirdPartyWeapon(pool, athlete.weaponId, athlete.userId, userRes.rows[0].cpf);
           if (tpErr) throw new Error(tpErr);
@@ -4937,6 +4946,17 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
       paymentGateway: 'sicoob',
     };
 
+    // Gera a cobrança PIX ANTES de gravar no banco — se o Sicoob falhar,
+    // nenhuma inscrição órfã/duplicada é criada.
+    const cob = await createOrUpdateCob(sicoobConfig, {
+      txid: newReg.txId!,
+      valor: Number(valorPago),
+      devedorNome: currentUser.fullName,
+      devedorCpf: currentUser.cpf,
+      solicitacaoPagador: `Inscrição - ${champ.title}`.slice(0, 140),
+    });
+    newReg.pixCopiaECola = cob.pixCopiaECola;
+
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -4945,9 +4965,9 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
           id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
           payment_method, payment_status, completion_status, registered_at, tx_id,
           disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
-          payment_gateway
+          payment_gateway, pix_copia_e_cola
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
         [
           newReg.id,
           newReg.championshipId,
@@ -4956,7 +4976,7 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
           newReg.modalityId,
           newReg.stageId,
           newReg.weaponId,
-          newReg.weaponSource || 'propria',
+          newReg.weaponSource,
           newReg.crNumber,
           newReg.paymentMethod,
           newReg.paymentStatus,
@@ -4970,6 +4990,7 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
           newReg.valorPago,
           newReg.dataPagamento,
           newReg.paymentGateway,
+          newReg.pixCopiaECola,
         ]
       );
 
@@ -4984,16 +5005,6 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
     } finally {
       client.release();
     }
-
-    const cob = await createOrUpdateCob(sicoobConfig, {
-      txid: newReg.txId!,
-      valor: Number(valorPago),
-      devedorNome: currentUser.fullName,
-      devedorCpf: currentUser.cpf,
-      solicitacaoPagador: `Inscrição - ${champ.title}`.slice(0, 140),
-    });
-    await pool.query('UPDATE registrations SET pix_copia_e_cola = $1 WHERE id = $2', [cob.pixCopiaECola, newReg.id]);
-    newReg.pixCopiaECola = cob.pixCopiaECola;
 
     res.status(201).json({ success: true, registration: newReg, pixCopiaECola: cob.pixCopiaECola });
   } catch (err: any) {
@@ -6128,7 +6139,10 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
         const regType = isReinscricao ? 'reinscrição' : 'normal';
         const userRes = await client.query('SELECT club_id, cpf FROM users WHERE id = $1', [athlete.userId]);
         const clubId = userRes.rows[0]?.club_id || currentUser.clubId;
-        const athleteWeaponSource = parseWeaponSource(athlete.weaponSource) || 'propria';
+        const athleteWeaponSource = parseWeaponSource(athlete.weaponSource);
+        if (!athleteWeaponSource) {
+          throw new Error('Origem da arma (própria, clube ou terceiro) é obrigatória.');
+        }
         if (athleteWeaponSource === 'terceiro') {
           const tpErr = await validateThirdPartyWeapon(client, athlete.weaponId, athlete.userId, userRes.rows[0]?.cpf);
           if (tpErr) throw new Error(tpErr);

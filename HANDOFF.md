@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: regra de reinscricao por arma, persistencia de check-in e relatorio DPA Base CSV` |
-| Data/hora | 2026-12-15T15:30:00-03:00 |
+| Mensagem | `fix: evita gravar inscricao no banco antes de validar origem da arma e gerar PIX` |
+| Data/hora | 2026-12-15T16:00:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,18 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Inscrição Atômica: Validar `weaponSource` e Gerar PIX Antes de Gravar no Banco (`server.ts`, `src/App.tsx`, `ChampionshipsView.tsx`)**:
+  - **Problema Reportado**: Quando uma tentativa de inscrição falhava na tela (alerta/erro sem concluir o fluxo na UI), o registro já havia sido gravado no banco de dados, gerando múltiplas inscrições duplicadas a cada nova tentativa do atleta.
+  - **Causa Raiz**:
+    1. Em `POST /api/championships/:id/register`, `POST /api/multi-championships/:id/register` e `POST /api/idsc/courses/:id/register` (`server.ts`), a inserção no banco (`INSERT` + `COMMIT`) era executada **antes** da chamada `createOrUpdateCob` (Sicoob PIX). Qualquer falha na geração do PIX retornava erro 500 para a tela, mas deixava a inscrição gravada no PostgreSQL.
+    2. Nos fluxos em lote (`register-bulk`) e em `handleRegisterChamp` (`src/App.tsx`), havia fallback silencioso `|| 'propria'` para `weaponSource`.
+    3. Em `ChampionshipsView.tsx`, faltava guarda contra duplo clique durante o processamento e exibição do erro `registerError` próximo ao botão de confirmação no mobile.
+  - **Solução Implementada**:
+    1. Movida a chamada `createOrUpdateCob` para **antes** do `BEGIN / INSERT / COMMIT` nos 3 endpoints de inscrição individual (`championships`, `multi-championships`, `idsc`), já gravando `pix_copia_e_cola` no `INSERT` inicial. Se o PIX falhar, nada é gravado no banco.
+    2. Removido o fallback silencioso `'propria'` em `src/App.tsx` e nos 3 endpoints `register-bulk` em `server.ts`.
+    3. Adicionada guarda de duplo envio e exibição de `registerError` junto aos botões de confirmação em `ChampionshipsView.tsx`.
+  - **O que NÃO fazer no futuro**: Nunca executar `COMMIT` de uma inscrição com pagamento Sicoob antes de `createOrUpdateCob` retornar sucesso, nem aplicar fallback `'propria'` quando `weaponSource` não for informado.
 
 - **Regra de Reinscrição Exigindo Mesma Arma (`server.ts`, `src/db.ts`, `ChampionshipsView.tsx`, `MemberProfile.tsx`, `AdminPanel.tsx`)**:
   - **Problema Reportado**: Inscrições na mesma etapa e modalidade utilizando armas diferentes (ex: G25 380 Auto e G17 9mm) estavam sendo marcadas e cobradas como `REINSCRIÇÃO`.

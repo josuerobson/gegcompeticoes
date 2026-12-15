@@ -95,7 +95,7 @@ export default function ChampionshipsView({
 
   const handleRegisterMultiSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedMultiReg) return;
+    if (!selectedMultiReg || multiSubmitting) return;
     const hasItems = selectedMultiReg.items && selectedMultiReg.items.length > 0;
     if (!hasItems && !multiStageId) {
       setMultiError('Selecione a etapa das competições.');
@@ -487,6 +487,7 @@ export default function ChampionshipsView({
 
   const handleIdscRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (idscSubmitting) return;
     if (!idscWeaponSource) {
       setIdscError('Selecione a origem da arma (própria, do clube ou de terceiro).');
       return;
@@ -527,6 +528,7 @@ export default function ChampionshipsView({
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (paymentStep === 'processing') return;
     const finalCr = currentUser?.crNumber || 'CR-SIMULADO';
     if (!weaponSource) {
       setRegisterError('Selecione a origem da arma (própria, do clube ou de terceiro).');
@@ -1542,6 +1544,12 @@ export default function ChampionshipsView({
                     </div>
                   </div>
 
+                  {registerError && (
+                    <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-2.5 rounded-lg font-medium">
+                      {registerError}
+                    </div>
+                  )}
+
                   <div className="flex gap-3 pt-3">
                     <button
                       type="button"
@@ -1896,6 +1904,12 @@ export default function ChampionshipsView({
                       </div>
                     </div>
                   </div>
+
+                  {registerError && (
+                    <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-2.5 rounded-lg font-medium">
+                      {registerError}
+                    </div>
+                  )}
 
                   <div className="flex gap-3 pt-3">
                     <button
