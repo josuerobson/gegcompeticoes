@@ -390,13 +390,14 @@ export default function ChampionshipsView({
   };
   const eligibleWeapons = weapons.filter(w => w.ownerId === currentUser?.id || (currentUser?.clubId && w.ownerId === currentUser.clubId));
 
-  // Qualquer inscrição já existente do atleta neste campeonato > etapa > modalidade
+  // Qualquer inscrição já existente do atleta neste campeonato > etapa > modalidade > mesma arma
   // (paga ou não) faz a próxima ser Re-inscrição — mesma regra do backend.
-  const isAlreadyRegistered = registrations.some(
+  const isAlreadyRegistered = Boolean(selectedWeaponId) && registrations.some(
     r => r.userId === currentUser?.id &&
          r.championshipId === selectedChampReg?.id &&
          r.stageId === selectedStageId &&
-         r.modalityId === selectedModalityId
+         r.modalityId === selectedModalityId &&
+         (r.weaponId || '') === selectedWeaponId
   );
 
   const registrationPrice = selectedChampReg 
@@ -417,7 +418,8 @@ export default function ChampionshipsView({
   const [idscCrInput, setIdscCrInput] = useState(currentUser?.crNumber || '');
   const [idscSubmitting, setIdscSubmitting] = useState(false);
   const [idscError, setIdscError] = useState('');
-  const [idscAlreadyRegistered, setIdscAlreadyRegistered] = useState(false);
+  const [idscCourseRegWeaponIds, setIdscCourseRegWeaponIds] = useState<string[]>([]);
+  const idscAlreadyRegistered = Boolean(selectedWeaponId) && idscCourseRegWeaponIds.includes(selectedWeaponId);
 
   useEffect(() => {
     if (activeTab !== 'idsc') return;
@@ -453,15 +455,17 @@ export default function ChampionshipsView({
     setIdscCrInput(currentUser?.crNumber || '');
     setIdscError('');
     setIdscSubmitting(false);
-    setIdscAlreadyRegistered(false);
+    setIdscCourseRegWeaponIds([]);
     setShowAddWeapon(false);
 
     try {
       const r = await fetch(`/api/idsc/registrations?courseId=${course.id}`, { headers: currentUser ? { 'x-user-id': currentUser.id } : {} });
       if (r.ok) {
         const data = await r.json();
-        const mine = (data.idscRegistrations || []).some((reg: any) => reg.userId === currentUser?.id);
-        setIdscAlreadyRegistered(mine);
+        const myWeaponIds = (data.idscRegistrations || [])
+          .filter((reg: any) => reg.userId === currentUser?.id && reg.weaponId)
+          .map((reg: any) => String(reg.weaponId));
+        setIdscCourseRegWeaponIds(myWeaponIds);
       }
     } catch {
       // Não bloqueia a inscrição se a checagem de reinscrição falhar.

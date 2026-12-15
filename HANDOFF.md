@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: corrige divergencia de armas nas habitualidades do perfil do atleta` |
-| Data/hora | 2026-12-12T18:05:00-03:00 |
+| Mensagem | `fix: regra de reinscricao por arma, persistencia de check-in e relatorio DPA Base CSV` |
+| Data/hora | 2026-12-15T15:30:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,21 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Regra de Reinscrição Exigindo Mesma Arma (`server.ts`, `src/db.ts`, `ChampionshipsView.tsx`, `MemberProfile.tsx`, `AdminPanel.tsx`)**:
+  - **Problema Reportado**: Inscrições na mesma etapa e modalidade utilizando armas diferentes (ex: G25 380 Auto e G17 9mm) estavam sendo marcadas e cobradas como `REINSCRIÇÃO`.
+  - **Solução Implementada**: A detecção de reinscrição em todos os fluxos de inscrição (campeonato regular individual e em lote, multicampeonato individual e em lote, IDSC individual e em lote), na pré-visualização de tarifas/badges em `ChampionshipsView.tsx`, `MemberProfile.tsx` e `AdminPanel.tsx` (`detailIsReinscricao`), agora exige também a **mesma arma** (`weapon_id`). Adicionado backfill idempotente em `src/db.ts` corrigindo registros anteriores marcados como `'reinscrição'` sem inscrição prévia com a mesma arma.
+  - **O que NÃO fazer no futuro**: Nunca verificar reinscrição apenas por `(championship_id, user_id, stage_id, modality_id)` sem incluir `weapon_id`.
+
+- **Persistência do Check-in Ativo ao Fechar App/Celular (`server.ts`, `MemberProfile.tsx`)**:
+  - **Causa Raiz**: `GET /api/checkins/active` não possuía `Cache-Control: no-store`, e `MemberProfile.tsx` fazia `fetch('/api/checkins/active')` apenas no mount sem `cache: 'no-store'`, sem header `Authorization` e sem persistência local ou revalidação ao retornar do background (`visibilitychange`/`focus`/`online`). Se a resposta viesse de cache ou falhasse na reconexão do celular, o botão voltava para `Check-In - Entrar Clube`.
+  - **Solução Implementada**: Adicionado `Cache-Control: no-store, no-cache, must-revalidate` em `GET /api/checkins/active` e `GET /api/checkins/me`; em `MemberProfile.tsx`, adicionado cache local em `localStorage` (`gg_active_checkin_<userId>`), `cache: 'no-store'`, header `Authorization`, estado de carregamento `loadingActiveCheckin` e listeners `visibilitychange`/`focus`/`online` para revalidar automaticamente sem apagar o estado em caso de falha momentânea de rede.
+  - **O que NÃO fazer no futuro**: Não remover `no-store` de `/api/checkins/active` nem apagar `activeCheckin` do `localStorage` quando a requisição falhar por erro de rede.
+
+- **Novo Relatório de Afiliados DPA Base em CSV (`ClubReportsViewer.tsx`)**:
+  - **Solicitação do Usuário**: Novo botão `Relatório de Afiliados DPA Base` na tela de Relatórios e Declarações (`ClubReportsViewer.tsx`), abrindo filtro de `Quantas Habitualidades` mínimas no período e botão `Gerar` que exporta CSV com as colunas `CPF_FILIADO`, `NOME_COMPLETO`, `LOGRADOURO`, `NUMERO`, `UF`, `MUNICIPIO`, `BAIRRO`, `COD_AREA`, `TELEFONE`, `DATA_FILIACAO`, `CNPJ_ENTIDADE`.
+  - **Solução Implementada**: Adicionado botão e modal em `ClubReportsViewer.tsx` reutilizando `downloadCsv` (`src/utils/financeReports.ts`) e `formatDisplayDate` (`src/utils/dateUtils.ts`), separando `COD_AREA` e `TELEFONE` a partir de `cellPhone || phone` e formatando CPF/CNPJ em dígitos.
+  - **O que NÃO fazer no futuro**: Não alterar a ordem ou os nomes exatos das 11 colunas do cabeçalho DPA Base.
 
 - **Correção da Divergência de Armas nas Habitualidades do Perfil do Atleta (`server.ts`, `src/types.ts`, `MemberProfile.tsx`, `ClubReportsViewer.tsx`)**:
   - **Problema Reportado**: Ao baixar as habitualidades pelo painel do clube (`ClubReportsViewer.tsx`), todas as armas vinham corretas; porém, ao logar no perfil do atleta (`MemberProfile.tsx`), a quantidade de habitualidades batia, mas apareciam armas incorretas ou que o atleta nunca havia usado.

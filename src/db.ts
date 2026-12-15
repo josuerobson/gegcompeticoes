@@ -2178,6 +2178,50 @@ export async function initDB() {
       console.log(`[migration] Sincronizado shooter_name em ${sync5765ScoresRes.rowCount} pontuações de user_legacy_5765.`);
     }
 
+    // Correção idempotente: só é reinscrição quando houver participação anterior
+    // na mesma etapa, mesma modalidade e COM A MESMA ARMA (weapon_id).
+    const fixReinscRegsRes = await client.query(`
+      UPDATE registrations r
+         SET registration_type = 'normal'
+       WHERE r.registration_type = 'reinscrição'
+         AND NOT EXISTS (
+           SELECT 1
+             FROM registrations prev
+            WHERE prev.championship_id = r.championship_id
+              AND prev.user_id = r.user_id
+              AND prev.stage_id = r.stage_id
+              AND prev.modality_id = r.modality_id
+              AND COALESCE(prev.weapon_id, '') = COALESCE(r.weapon_id, '')
+              AND (
+                prev.registered_at < r.registered_at
+                OR (prev.registered_at = r.registered_at AND prev.id < r.id)
+              )
+         )
+    `);
+    if ((fixReinscRegsRes.rowCount ?? 0) > 0) {
+      console.log(`[migration] Corrigido registration_type para 'normal' em ${fixReinscRegsRes.rowCount} inscrições com arma diferente.`);
+    }
+
+    const fixReinscIdscRes = await client.query(`
+      UPDATE idsc_registrations r
+         SET registration_type = 'normal'
+       WHERE r.registration_type = 'reinscrição'
+         AND NOT EXISTS (
+           SELECT 1
+             FROM idsc_registrations prev
+            WHERE prev.course_id = r.course_id
+              AND prev.user_id = r.user_id
+              AND COALESCE(prev.weapon_id, '') = COALESCE(r.weapon_id, '')
+              AND (
+                prev.registered_at < r.registered_at
+                OR (prev.registered_at = r.registered_at AND prev.id < r.id)
+              )
+         )
+    `);
+    if ((fixReinscIdscRes.rowCount ?? 0) > 0) {
+      console.log(`[migration] Corrigido registration_type para 'normal' em ${fixReinscIdscRes.rowCount} inscrições IDSC com arma diferente.`);
+    }
+
     console.log('Database seed check complete.');
 
     try {

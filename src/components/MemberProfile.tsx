@@ -470,29 +470,90 @@ export default function MemberProfile({
   const isRegistrationComplete = isClubAdmin ? isClubDataComplete : Boolean(selectedUser.isProfileComplete);
 
   const [isCheckinModalOpen, setIsCheckinModalOpen] = useState(false);
-  const [activeCheckin, setActiveCheckin] = useState<ClubCheckin | null>(null);
+  const activeCheckinStorageKey = currentUser?.id ? `gg_active_checkin_${currentUser.id}` : null;
+  const [activeCheckin, setActiveCheckin] = useState<ClubCheckin | null>(() => {
+    if (!canPerformCheckin || !currentUser?.id || typeof window === 'undefined') return null;
+    try {
+      const raw = localStorage.getItem(`gg_active_checkin_${currentUser.id}`);
+      return raw ? (JSON.parse(raw) as ClubCheckin) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [loadingActiveCheckin, setLoadingActiveCheckin] = useState<boolean>(false);
   const [staySeconds, setStaySeconds] = useState<number>(0);
   const [isCheckoutConfirmOpen, setIsCheckoutConfirmOpen] = useState(false);
   const [submittingCheckout, setSubmittingCheckout] = useState(false);
 
+  const persistActiveCheckin = useCallback((chk: ClubCheckin | null) => {
+    setActiveCheckin(chk);
+    if (!activeCheckinStorageKey || typeof window === 'undefined') return;
+    try {
+      if (chk) {
+        localStorage.setItem(activeCheckinStorageKey, JSON.stringify(chk));
+      } else {
+        localStorage.removeItem(activeCheckinStorageKey);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [activeCheckinStorageKey]);
+
   const fetchActiveCheckin = useCallback(async () => {
     if (!canPerformCheckin || !currentUser) return;
+    setLoadingActiveCheckin(true);
     try {
+      const token = typeof window !== 'undefined' ? localStorage.getItem('gg_token') : null;
+      const headers: Record<string, string> = { 'x-user-id': currentUser.id };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
       const res = await fetch('/api/checkins/active', {
-        headers: { 'x-user-id': currentUser.id },
+        headers,
+        cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json();
-        setActiveCheckin(data.activeCheckin || null);
+        persistActiveCheckin(data.activeCheckin || null);
       }
     } catch (err) {
       console.error('Error fetching active checkin:', err);
+    } finally {
+      setLoadingActiveCheckin(false);
     }
-  }, [canPerformCheckin, currentUser]);
+  }, [canPerformCheckin, currentUser, persistActiveCheckin]);
 
   useEffect(() => {
+    if (!canPerformCheckin || !currentUser?.id) return;
+    try {
+      const raw = localStorage.getItem(`gg_active_checkin_${currentUser.id}`);
+      if (raw) {
+        setActiveCheckin(JSON.parse(raw) as ClubCheckin);
+      }
+    } catch {
+      // ignore
+    }
     fetchActiveCheckin();
-  }, [fetchActiveCheckin]);
+  }, [canPerformCheckin, currentUser?.id, fetchActiveCheckin]);
+
+  useEffect(() => {
+    if (!canPerformCheckin || !currentUser?.id) return;
+    const handleResume = () => {
+      if (document.visibilityState === 'visible') {
+        fetchActiveCheckin();
+      }
+    };
+    const handleFocusOrOnline = () => {
+      fetchActiveCheckin();
+    };
+    document.addEventListener('visibilitychange', handleResume);
+    window.addEventListener('focus', handleFocusOrOnline);
+    window.addEventListener('online', handleFocusOrOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleResume);
+      window.removeEventListener('focus', handleFocusOrOnline);
+      window.removeEventListener('online', handleFocusOrOnline);
+    };
+  }, [canPerformCheckin, currentUser?.id, fetchActiveCheckin]);
 
   useEffect(() => {
     if (!activeCheckin) {
@@ -2621,6 +2682,14 @@ export default function MemberProfile({
                           ⏱️ {formatStayTime(staySeconds)}
                         </span>
                       </button>
+                    ) : loadingActiveCheckin ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full bg-slate-100 text-slate-500 text-xs py-2.5 rounded-xl font-bold flex items-center justify-center gap-1.5 cursor-wait"
+                      >
+                        Verificando check-in...
+                      </button>
                     ) : (
                       <button
                         onClick={() => setIsCheckinModalOpen(true)}
@@ -3833,6 +3902,7 @@ export default function MemberProfile({
                         const isReinsc = reg.registrationType === 'reinscrição' || registrations.some(
                           r => r.userId === reg.userId && r.championshipId === reg.championshipId &&
                                r.stageId === reg.stageId && r.modalityId === reg.modalityId &&
+                               (r.weaponId || '') === (reg.weaponId || '') &&
                                r.paymentStatus === 'approved' &&
                                new Date(r.registeredAt).getTime() < new Date(reg.registeredAt).getTime()
                         );
@@ -4003,6 +4073,7 @@ export default function MemberProfile({
                       const isReinsc = reg.registrationType === 'reinscrição' || registrations.some(
                         r => r.userId === reg.userId && r.championshipId === reg.championshipId &&
                              r.stageId === reg.stageId && r.modalityId === reg.modalityId &&
+                             (r.weaponId || '') === (reg.weaponId || '') &&
                              r.paymentStatus === 'approved' &&
                              new Date(r.registeredAt).getTime() < new Date(reg.registeredAt).getTime()
                       );
@@ -5533,7 +5604,7 @@ export default function MemberProfile({
           club={myClub}
           onClose={() => setIsCheckinModalOpen(false)}
           onCheckinSuccess={(newChk) => {
-            setActiveCheckin(newChk);
+            persistActiveCheckin(newChk);
           }}
         />
       )}
@@ -5552,7 +5623,7 @@ export default function MemberProfile({
           onClose={() => setIsCheckoutConfirmOpen(false)}
           onWeaponClaimed={onWeaponClaimed}
           onCheckoutComplete={() => {
-            setActiveCheckin(null);
+            persistActiveCheckin(null);
             setIsCheckoutConfirmOpen(false);
             fetchTrainings();
             fetchAthleteAmmoBalances();

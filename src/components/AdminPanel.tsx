@@ -12109,7 +12109,7 @@ export default function AdminPanel({
             (a.registeredAt || '').localeCompare(b.registeredAt || '') || a.id.localeCompare(b.id)
           );
           for (const r of sorted) {
-            const key = `${r.userId}::${r.stageId}::${r.modalityId}`;
+            const key = `${r.userId}::${r.stageId}::${r.modalityId}::${r.weaponId || ''}`;
             detailIsReinscricao.set(r.id, r.registrationType === 'reinscrição' || seenKeys.has(key));
             seenKeys.add(key);
           }

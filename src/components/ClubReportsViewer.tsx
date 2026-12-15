@@ -2,6 +2,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Calendar, Users, Filter, Download, Loader2, CheckCircle, ShieldAlert, FileSpreadsheet, Search, X, FileText, AlertTriangle, MessageCircle, Copy, Check } from 'lucide-react';
 import { downloadPdfFromHtml, downloadMultiSectionPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
 import { exportClubHabitualitiesSummaryToExcel, exportClubHabitualitiesCompleteToExcel, exportIndividualHabitualityToExcel, formatExitAndDuration, WeaponHabitualitySummary } from '../utils/habitualitiesExport';
+import { downloadCsv } from '../utils/financeReports';
+import { formatDisplayDate } from '../utils/dateUtils';
 import { normalizeSearchText, resolveWeaponSerial } from '../utils/textSearch';
 import { User, Club, TrainingSession, Registration, StageScore, Stage, Championship, Weapon, Modality } from '../types';
 
@@ -887,6 +889,78 @@ export default function ClubReportsViewer({
     });
   };
 
+  // Relatório de Afiliados DPA Base (CSV)
+  const [isDpaBaseModalOpen, setIsDpaBaseModalOpen] = useState(false);
+  const [dpaMinHabitualities, setDpaMinHabitualities] = useState<string>('1');
+
+  const dpaParsedMin = useMemo(() => {
+    const trimmed = dpaMinHabitualities.trim();
+    if (trimmed === '') return null;
+    const n = Number(trimmed);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+  }, [dpaMinHabitualities]);
+
+  const dpaMatchingAthletes = useMemo(() => {
+    if (dpaParsedMin === null) return [];
+    return evaluatedClubAthletes.filter(entry => entry.activities.length >= dpaParsedMin);
+  }, [evaluatedClubAthletes, dpaParsedMin]);
+
+  const handleGenerateDpaBaseCsv = () => {
+    if (dpaParsedMin === null || dpaMatchingAthletes.length === 0) return;
+
+    const extractPhoneParts = (athlete: User): { codArea: string; telefone: string } => {
+      const raw = athlete.cellPhone || athlete.phone || '';
+      let digits = raw.replace(/\D/g, '');
+      if (digits.length >= 12 && digits.startsWith('55')) {
+        digits = digits.slice(2);
+      }
+      if (digits.length >= 10) {
+        return { codArea: digits.slice(0, 2), telefone: digits.slice(2) };
+      }
+      return { codArea: '', telefone: digits };
+    };
+
+    const header = [
+      'CPF_FILIADO',
+      'NOME_COMPLETO',
+      'LOGRADOURO',
+      'NUMERO',
+      'UF',
+      'MUNICIPIO',
+      'BAIRRO',
+      'COD_AREA',
+      'TELEFONE',
+      'DATA_FILIACAO',
+      'CNPJ_ENTIDADE',
+    ];
+
+    const rows = dpaMatchingAthletes.map(({ athlete }) => {
+      const { codArea, telefone } = extractPhoneParts(athlete);
+      const athleteClub = athlete.clubId ? clubs.find(c => c.id === athlete.clubId) : currentClub;
+      const entityCnpj = (athleteClub?.cnpj || clubCnpj || '').replace(/\D/g, '');
+      const dataFiliacao = formatDisplayDate(athlete.clubAffiliationDate || athlete.memberSince || '', '');
+
+      return [
+        (athlete.cpf || '').replace(/\D/g, ''),
+        athlete.fullName || '',
+        athlete.address || '',
+        athlete.addressNumber || '',
+        (athlete.state || '').toUpperCase(),
+        athlete.city || '',
+        athlete.neighborhood || '',
+        codArea,
+        telefone,
+        dataFiliacao,
+        entityCnpj,
+      ];
+    });
+
+    const todayStr = new Date().toISOString().split('T')[0];
+    downloadCsv(`relatorio_afiliados_dpa_base_${todayStr}.csv`, header, rows);
+    setIsDpaBaseModalOpen(false);
+  };
+
   const handleExportIndividualExcel = () => {
     if (!singleAthlete || singleAthleteActivities.length === 0) return;
     exportIndividualHabitualityToExcel({
@@ -1125,6 +1199,16 @@ export default function ClubReportsViewer({
                     Baixar Relatório Global (PDF)
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsDpaBaseModalOpen(true)}
+                disabled={evaluatedClubAthletes.length === 0}
+                className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs py-2.5 px-3.5 rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                title="Gerar arquivo CSV no layout DPA Base filtrando pela quantidade mínima de habitualidades"
+              >
+                <FileText className="w-4 h-4" />
+                Relatório de Afiliados DPA Base
               </button>
             </div>
           </div>
@@ -1606,6 +1690,80 @@ export default function ClubReportsViewer({
               )}
             </div>
           )}
+        </div>
+      )}
+      {/* MODAL RELATÓRIO DE AFILIADOS DPA BASE */}
+      {isDpaBaseModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsDpaBaseModalOpen(false);
+          }}
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="bg-indigo-700 text-white px-5 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileText className="w-5 h-5 text-indigo-200" />
+                <h3 className="font-bold text-sm">Relatório de Afiliados DPA Base</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsDpaBaseModalOpen(false)}
+                className="text-white/80 hover:text-white p-1 rounded-lg hover:bg-white/10 transition cursor-pointer"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Informe a quantidade mínima de habitualidades que o atleta deve possuir no período selecionado (<strong>{startDate.split('-').reverse().join('/')}</strong> a <strong>{endDate.split('-').reverse().join('/')}</strong>) para constar no arquivo CSV.
+              </p>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Quantas Habitualidades
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={dpaMinHabitualities}
+                  onChange={(e) => setDpaMinHabitualities(e.target.value)}
+                  placeholder="Ex: 1 ou 8"
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-semibold text-slate-800"
+                  autoFocus
+                />
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-700 flex items-center justify-between">
+                <span>Atletas que atendem ao filtro:</span>
+                <span className={`font-bold ${dpaMatchingAthletes.length > 0 ? 'text-indigo-700' : 'text-amber-600'}`}>
+                  {dpaParsedMin === null ? '—' : `${dpaMatchingAthletes.length} atleta(s)`}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsDpaBaseModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleGenerateDpaBaseCsv}
+                  disabled={dpaParsedMin === null || dpaMatchingAthletes.length === 0}
+                  className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  Gerar
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

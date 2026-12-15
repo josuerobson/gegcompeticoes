@@ -1492,8 +1492,8 @@ app.post('/api/multi-championships/:id/register', requireAuth, async (req, res) 
         // como 'reinscrição' para rastreamento, mas o valor cobrado é SEMPRE o do
         // multicampeonato — o pacote não tem um valor de reinscrição próprio.
         const existing = await client.query(
-          "SELECT 1 FROM registrations WHERE championship_id=$1 AND user_id=$2 AND stage_id=$3 AND modality_id=$4",
-          [item.championshipId, currentUser.id, item.stageId, modalityId]
+          "SELECT 1 FROM registrations WHERE championship_id=$1 AND user_id=$2 AND stage_id=$3 AND modality_id=$4 AND COALESCE(weapon_id, '') = COALESCE($5, '')",
+          [item.championshipId, currentUser.id, item.stageId, modalityId, weaponId || '']
         );
         const isReinscricao = existing.rows.length > 0;
 
@@ -1628,8 +1628,8 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
             // cobrado é SEMPRE o do multicampeonato — o pacote não tem um valor de
             // reinscrição próprio, então nunca deve usar champ.valorReinscricao.
             const existing = await client.query(
-              "SELECT id FROM registrations WHERE championship_id=$1 AND user_id=$2 AND stage_id=$3 AND modality_id=$4",
-              [item.championshipId, athlete.userId, item.stageId, modalityId]
+              "SELECT id FROM registrations WHERE championship_id=$1 AND user_id=$2 AND stage_id=$3 AND modality_id=$4 AND COALESCE(weapon_id, '') = COALESCE($5, '')",
+              [item.championshipId, athlete.userId, item.stageId, modalityId, athlete.weaponId || '']
             );
             const isReinscricao = existing.rows.length > 0;
             if (isReinscricao) anyReinscricao = true;
@@ -1951,7 +1951,10 @@ app.post('/api/idsc/courses/:id/register', requireAuth, async (req, res) => {
     const champRes = await pool.query('SELECT * FROM idsc_championships WHERE id = $1', [courseRes.rows[0].championship_id]);
     const champ = champRes.rows[0];
 
-    const existing = await pool.query("SELECT id FROM idsc_registrations WHERE course_id=$1 AND user_id=$2", [courseId, currentUser.id]);
+    const existing = await pool.query(
+      "SELECT id FROM idsc_registrations WHERE course_id=$1 AND user_id=$2 AND COALESCE(weapon_id, '') = COALESCE($3, '')",
+      [courseId, currentUser.id, weaponId || '']
+    );
     const isReinscricao = existing.rows.length > 0;
 
     const sicoobConfig = champ?.club_id ? await getSicoobConfig(pool, champ.club_id) : null;
@@ -2012,7 +2015,10 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
         }
         const clubId = userRes.rows[0].club_id || currentUser.clubId;
 
-        const existing = await pool.query("SELECT id FROM idsc_registrations WHERE course_id=$1 AND user_id=$2", [courseId, athlete.userId]);
+        const existing = await pool.query(
+          "SELECT id FROM idsc_registrations WHERE course_id=$1 AND user_id=$2 AND COALESCE(weapon_id, '') = COALESCE($3, '')",
+          [courseId, athlete.userId, athlete.weaponId || '']
+        );
         const isReinscricao = existing.rows.length > 0;
 
         const id = `idsc_reg_${Date.now()}_${athlete.userId.slice(-4)}`;
@@ -4887,8 +4893,8 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
     }
 
     const alreadyRegisteredRes = await pool.query(
-      "SELECT 1 FROM registrations WHERE championship_id = $1 AND user_id = $2 AND modality_id = $3 AND stage_id = $4",
-      [championshipId, currentUser.id, modalityId, stageId]
+      "SELECT 1 FROM registrations WHERE championship_id = $1 AND user_id = $2 AND modality_id = $3 AND stage_id = $4 AND COALESCE(weapon_id, '') = COALESCE($5, '')",
+      [championshipId, currentUser.id, modalityId, stageId, weaponId || '']
     );
 
     const isReinscricao = alreadyRegisteredRes.rows.length > 0;
@@ -6115,8 +6121,8 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
         }
 
         const existing = await client.query(
-          "SELECT id FROM registrations WHERE championship_id=$1 AND user_id=$2 AND modality_id=$3 AND stage_id=$4",
-          [championshipId, athlete.userId, modalityId, stageId]
+          "SELECT id FROM registrations WHERE championship_id=$1 AND user_id=$2 AND modality_id=$3 AND stage_id=$4 AND COALESCE(weapon_id, '') = COALESCE($5, '')",
+          [championshipId, athlete.userId, modalityId, stageId, athlete.weaponId || '']
         );
         const isReinscricao = existing.rows.length > 0;
         const regType = isReinscricao ? 'reinscrição' : 'normal';
@@ -10048,6 +10054,7 @@ app.post('/api/checkins', requireAuth, async (req, res) => {
 
 // 2. Active open check-in for the athlete (without checkout)
 app.get('/api/checkins/active', requireAuth, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const currentUser = (req as any).user as User;
   try {
     const r = await pool.query(
@@ -10556,6 +10563,7 @@ app.post('/api/checkins/:id/checkout', requireAuth, async (req, res) => {
 
 // 4. Athlete check-in history
 app.get('/api/checkins/me', requireAuth, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   const currentUser = (req as any).user as User;
   try {
     const r = await pool.query(
