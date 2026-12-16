@@ -636,8 +636,8 @@ export default function ClubReportsViewer({
 
   const slug = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 
-  // HTML Template Generators for direct PDF export
-  const generateAthleteDeclarationHtml = (athlete: User, activities: HabitualityItem[]): string => {
+  // HTML Template Generators for direct PDF export (chunked to avoid browser max canvas height ~32,767px)
+  const generateAthleteDeclarationSections = (athlete: User, activities: HabitualityItem[]): string[] => {
     const athleteAddr = getAthleteAddress(athlete);
     const athleteRegNum = getAthleteRegNum(athlete);
     const affiliationDateExtensive = formatExtensiveDate(athlete.clubAffiliationDate || athlete.memberSince || (athlete as any).createdAt);
@@ -649,8 +649,7 @@ export default function ClubReportsViewer({
       return timeA - timeB;
     });
 
-    const activitiesHtml = sortedActivities.length > 0
-      ? sortedActivities.map((item, idx) => `
+    const renderActivityCard = (item: HabitualityItem, globalIdx: number) => `
         <div class="pdf-avoid-break" style="border: 1px solid #0f172a; margin-bottom: 8px; page-break-inside: avoid; break-inside: avoid; overflow: hidden; background-color: #ffffff;">
           <table style="width: 100%; border-collapse: collapse; font-size: 9.5px; color: #0f172a;">
             <tbody>
@@ -675,7 +674,7 @@ export default function ClubReportsViewer({
                 <td style="padding: 4px 2px;">Tipo de Evento</td>
               </tr>
               <tr style="text-align: center; font-family: monospace; font-size: 9px; border-bottom: 1px solid #0f172a;">
-                <td style="border-right: 1px solid #0f172a; padding: 4px 2px; font-weight: bold;">${String(idx + 1).padStart(2, '0')}</td>
+                <td style="border-right: 1px solid #0f172a; padding: 4px 2px; font-weight: bold;">${String(globalIdx + 1).padStart(2, '0')}</td>
                 <td style="border-right: 1px solid #0f172a; padding: 4px 2px;">${item.dateFormatted}</td>
                 <td style="border-right: 1px solid #0f172a; padding: 4px 2px;">${item.timeFormatted}</td>
                 <td style="border-right: 1px solid #0f172a; padding: 4px 2px;">${item.exitTimeFormatted || '-'}</td>
@@ -700,15 +699,9 @@ export default function ClubReportsViewer({
             </tbody>
           </table>
         </div>
-      `).join('')
-      : `
-        <div style="padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 10.5px; color: #64748b; background-color: #f8fafc; margin-bottom: 12px;">
-          Nenhum treinamento ou participação em competição registrado no período de ${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}.
-        </div>
       `;
 
-    return `
-      <div style="padding: 20px 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+    const headerHtml = `
         <!-- Official Timbre Header -->
         <div class="pdf-avoid-break" style="text-align: center; border-bottom: 2px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 10px; page-break-inside: avoid; break-inside: avoid;">
           <h1 style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; margin: 0; line-height: 1.3;">
@@ -725,10 +718,9 @@ export default function ClubReportsViewer({
             <strong>${clubName}</strong>, Nome Fantasia: <strong>${clubFantasy}</strong>, CR: Nº <strong>${clubCr}</strong> inscrito no CNPJ sob o nº <strong>${clubCnpj}</strong>, com endereço sede, na <strong>${clubAddress}</strong>, <strong>DECLARA</strong>, para fim de comprovação junto ao Exército Brasileiro e a Polícia Federal, que, <strong>${athlete.fullName}</strong>, CPF <strong>${athlete.cpf || 'Não informado'}</strong>, CR <strong>${athlete.crNumber || '000.330.311-00'}</strong>, com endereço: <strong>${athleteAddr}</strong> está regularmente inscrito nesta entidade sob o nº <strong>${athleteRegNum}</strong>, datado de <strong>${affiliationDateExtensive}</strong> e que participou de treinamentos/competições que justificam a aquisição de munição/insumos pleiteada/pleiteados. <strong>O TREINAMENTO FOI REALIZADO CONFORME DESCRIÇÕES</strong>
           </p>
         </div>
+      `;
 
-        <!-- Habituality Cards -->
-        ${activitiesHtml}
-
+    const footerHtml = `
         <!-- Signatures & Footer -->
         <div class="pdf-avoid-break signature-block" style="margin-top: 16px; padding-top: 10px; border-top: 1px solid #cbd5e1; page-break-inside: avoid; break-inside: avoid; text-align: center;">
           <p style="font-size: 10px; color: #1e293b; margin: 0 0 3px 0; page-break-inside: avoid; break-inside: avoid;">Atestamos a veracidade e exatidão dos registros de habitualidade acima especificados.</p>
@@ -743,8 +735,33 @@ export default function ClubReportsViewer({
             </span>
           </div>
         </div>
+      `;
+
+    const wrapSection = (inner: string) => `
+      <div style="padding: 20px 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+        ${inner}
       </div>
     `;
+
+    if (sortedActivities.length === 0) {
+      const emptyHtml = `
+        <div style="padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 10.5px; color: #64748b; background-color: #f8fafc; margin-bottom: 12px;">
+          Nenhum treinamento ou participação em competição registrado no período de ${startDate.split('-').reverse().join('/')} a ${endDate.split('-').reverse().join('/')}.
+        </div>
+      `;
+      return [wrapSection(`${headerHtml}${emptyHtml}${footerHtml}`)];
+    }
+
+    const CHUNK_SIZE = 40;
+    const sections: string[] = [];
+    for (let i = 0; i < sortedActivities.length; i += CHUNK_SIZE) {
+      const chunk = sortedActivities.slice(i, i + CHUNK_SIZE);
+      const isFirst = i === 0;
+      const isLast = i + CHUNK_SIZE >= sortedActivities.length;
+      const cardsHtml = chunk.map((item, idx) => renderActivityCard(item, i + idx)).join('');
+      sections.push(wrapSection(`${isFirst ? headerHtml : ''}${cardsHtml}${isLast ? footerHtml : ''}`));
+    }
+    return sections;
   };
 
   const generateFiliacaoDeclarationHtml = (athlete: User): string => {
@@ -801,8 +818,8 @@ export default function ClubReportsViewer({
         (a.athlete.fullName || '').localeCompare(b.athlete.fullName || '')
       );
 
-      const sections = sortedGlobalData.map(({ athlete, activities }) =>
-        generateAthleteDeclarationHtml(athlete, activities)
+      const sections = sortedGlobalData.flatMap(({ athlete, activities }) =>
+        generateAthleteDeclarationSections(athlete, activities)
       );
 
       const filename = sanitizePdfFilename(`relatorio_global_habitualidades_${slug(clubFantasy)}_${startDate}_a_${endDate}`);
@@ -812,7 +829,7 @@ export default function ClubReportsViewer({
         orientation: 'portrait',
         margin: [6, 6, 6, 6],
         onProgress: (current, total) => {
-          setPdfProgress(`Gerando PDF (${current}/${total} atletas)...`);
+          setPdfProgress(`Gerando PDF (${current}/${total} blocos)...`);
         }
       });
     } catch (err) {
@@ -828,17 +845,23 @@ export default function ClubReportsViewer({
     if (!singleAthlete || isDownloadingPdf) return;
     setIsDownloadingPdf(true);
     try {
-      const pageHtml = declarationType === 'habitualidade'
-        ? generateAthleteDeclarationHtml(singleAthlete, singleAthleteActivities)
-        : generateFiliacaoDeclarationHtml(singleAthlete);
-
       const filename = sanitizePdfFilename(`declaracao_${declarationType}_${slug(singleAthlete.fullName || 'atleta')}_${startDate}_a_${endDate}`);
 
-      await downloadPdfFromHtml(pageHtml, {
-        filename,
-        orientation: 'portrait',
-        margin: [6, 6, 6, 6]
-      });
+      if (declarationType === 'habitualidade') {
+        const sections = generateAthleteDeclarationSections(singleAthlete, singleAthleteActivities);
+        await downloadMultiSectionPdfFromHtml(sections, {
+          filename,
+          orientation: 'portrait',
+          margin: [6, 6, 6, 6]
+        });
+      } else {
+        const pageHtml = generateFiliacaoDeclarationHtml(singleAthlete);
+        await downloadPdfFromHtml(pageHtml, {
+          filename,
+          orientation: 'portrait',
+          margin: [6, 6, 6, 6]
+        });
+      }
     } catch (err) {
       console.error('Erro ao gerar declaração em PDF:', err);
       alert('Erro ao gerar o arquivo PDF. Por favor tente novamente.');

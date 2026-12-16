@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: evita gravar inscricao no banco antes de validar origem da arma e gerar PIX` |
-| Data/hora | 2026-12-15T16:00:00-03:00 |
+| Mensagem | `fix: alinha contagem de habitualidades no perfil do atleta e fatia PDFs extensos em blocos` |
+| Data/hora | 2026-12-16T08:30:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,16 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Alinhamento de Habitualidades entre Perfil do Atleta e Painel do Clube + Chunking de PDFs Extensos (`MemberProfile.tsx`, `ClubReportsViewer.tsx`)**:
+  - **Problema Reportado**: (1) No mesmo período (`01/01/2023` a `16/12/2026`), o perfil do atleta mostrava `255` registros enquanto o painel do clube mostrava `719` habitualidades; (2) Ao gerar o PDF pelo perfil do clube (`100` páginas), todas as páginas saíam em branco, enquanto pelo perfil do atleta (`37` páginas) saíam preenchidas.
+  - **Causa Raiz**:
+    1. Em `MemberProfile.tsx`, `fetchTrainings` enviava `&year=${trainingYearFilter}` (inicializado com o ano atual, `'2026'`), carregando apenas treinos do ano corrente. Assim, `computeHabitualities` (usado tanto na Declaração de Habitualidade quanto no card de 12 meses) perdia todos os treinamentos de anos anteriores, além de não filtrar `t.hidden || t.status === 'reprovado'` nem `shotsCount <= 0` como fazia `ClubReportsViewer.tsx`.
+    2. Em `ClubReportsViewer.tsx` (`generateAthleteDeclarationHtml`) e `MemberProfile.tsx` (`handleDirectDownloadHabitualidade`), todas as atividades do atleta eram renderizadas em um único HTML passado para `downloadPdfFromHtml`. Com 719 habitualidades (~100 páginas, >100.000px de altura CSS e >150.000px no canvas em `scale: 1.5`), o `<canvas>` do `html2canvas` ultrapassava o limite máximo de altura do navegador (32.767px–65.535px), gerando páginas totalmente em branco.
+  - **Solução Implementada**:
+    1. Em `MemberProfile.tsx`, `fetchTrainings` passou a buscar todos os treinos do atleta (`/api/trainings?userId=...` sem `&year=`), aplicando o filtro `trainingYearFilter` em memória (`filteredTrainings`) apenas na aba "Treinamentos", e alinhando `computeHabitualities` com `t.hidden || t.status === 'reprovado'` e `shotsCount <= 0`.
+    2. Em `ClubReportsViewer.tsx` (`generateAthleteDeclarationSections`) e `MemberProfile.tsx` (`handleDirectDownloadHabitualidade`), as declarações de habitualidade passaram a ser divididas em blocos de até `40` atividades por seção e enviadas para `downloadMultiSectionPdfFromHtml`, mantendo cada canvas pequeno (~5–6 páginas) tanto no download individual quanto no relatório global.
+  - **O que NÃO fazer no futuro**: Nunca filtrar `/api/trainings` por ano na fonte de dados compartilhada com `computeHabitualities`, nem renderizar declarações com dezenas/centenas de habitualidades em um único `<canvas>` do `html2canvas`.
 
 - **Inscrição Atômica: Validar `weaponSource` e Gerar PIX Antes de Gravar no Banco (`server.ts`, `src/App.tsx`, `ChampionshipsView.tsx`)**:
   - **Problema Reportado**: Quando uma tentativa de inscrição falhava na tela (alerta/erro sem concluir o fluxo na UI), o registro já havia sido gravado no banco de dados, gerando múltiplas inscrições duplicadas a cada nova tentativa do atleta.

@@ -10,7 +10,7 @@ import CheckoutActivityModal from './CheckoutActivityModal';
 import ClaimWeaponModal from './ClaimWeaponModal';
 import { normalizeSearchText, resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, isWeaponLinkedToAthlete, isWeaponClaimable } from '../utils/textSearch';
 import { annuityStatus, ANNUITY_STATUS_LABELS } from '../utils/financeReports';
-import { downloadPdfFromElement, downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
+import { downloadMultiSectionPdfFromHtml, downloadPdfFromElement, downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
 import { getLocalSaoPauloDateTime, formatDisplayDate, formatDisplayDateTime, getDaysUntilDate } from '../utils/dateUtils';
 import { formatExitAndDuration } from '../utils/habitualitiesExport';
 import {
@@ -1687,17 +1687,13 @@ export default function MemberProfile({
   const userScores = stageScores.filter(s => s.userId === selectedUser.id);
   const approvedRegs = registrations.filter(r => r.userId === selectedUser.id && r.paymentStatus === 'approved');
 
-  // Fetch real training sessions from PostgreSQL
-  const fetchTrainings = useCallback(async (yearOverride?: string) => {
+  // Fetch ALL real training sessions from PostgreSQL so habitualities across any date range are complete
+  const fetchTrainings = useCallback(async () => {
     if (!selectedUser?.id) return;
     setLoadingTrainings(true);
-    const yr = yearOverride !== undefined ? yearOverride : trainingYearFilter;
     try {
       const authHeaders = currentUser ? { 'x-user-id': currentUser.id } : {};
-      let url = `/api/trainings?userId=${selectedUser.id}`;
-      if (yr && yr !== 'all') {
-        url += `&year=${encodeURIComponent(yr)}`;
-      }
+      const url = `/api/trainings?userId=${selectedUser.id}`;
       const res = await fetch(url, { headers: authHeaders });
       if (res.ok) {
         const data = await res.json();
@@ -1708,7 +1704,15 @@ export default function MemberProfile({
     } finally {
       setLoadingTrainings(false);
     }
-  }, [selectedUser.id, currentUser, trainingYearFilter]);
+  }, [selectedUser.id, currentUser]);
+
+  const filteredTrainings = useMemo(() => {
+    if (!trainingYearFilter || trainingYearFilter === 'all') return trainings;
+    return trainings.filter(t => {
+      const raw = t.dateTime || (t as any).date || t.createdAt || '';
+      return raw.startsWith(trainingYearFilter) || raw.includes(trainingYearFilter);
+    });
+  }, [trainings, trainingYearFilter]);
 
   useEffect(() => {
     fetchTrainings();
@@ -1923,6 +1927,7 @@ export default function MemberProfile({
 
     // 1. Process Real Training Sessions in range
     (trainings || []).forEach(t => {
+      if (t.hidden || t.status === 'reprovado') return;
       const rawDateStr = t.dateTime || (t.date ? `${t.date}T15:00:00` : '') || t.createdAt || '';
       if (!rawDateStr) return;
       const rawDate = new Date(rawDateStr);
@@ -1950,7 +1955,7 @@ export default function MemberProfile({
         shotsCount = t.shots;
       }
 
-      if (shotsCount === null || isNaN(shotsCount)) {
+      if (shotsCount === null || isNaN(shotsCount) || shotsCount <= 0) {
         return;
       }
 
@@ -2356,8 +2361,7 @@ export default function MemberProfile({
         return timeA - timeB;
       });
 
-      const activitiesHtml = sortedActivities.length > 0
-        ? sortedActivities.map((item, idx) => `
+      const renderActivityCard = (item: typeof sortedActivities[number], globalIdx: number) => `
         <div class="pdf-avoid-break" style="border: 1px solid #0f172a; margin-bottom: 8px; page-break-inside: avoid; break-inside: avoid; overflow: hidden; background-color: #ffffff;">
           <table style="width: 100%; border-collapse: collapse; font-size: 9.5px; color: #0f172a;">
             <tbody>
@@ -2382,7 +2386,7 @@ export default function MemberProfile({
                 <td style="padding: 4px 2px;">Tipo de Evento</td>
               </tr>
               <tr style="text-align: center; font-family: monospace; font-size: 9px; border-bottom: 1px solid #0f172a;">
-                <td style="border-right: 1px solid #0f172a; padding: 4px 2px; font-weight: bold;">${String(idx + 1).padStart(2, '0')}</td>
+                <td style="border-right: 1px solid #0f172a; padding: 4px 2px; font-weight: bold;">${String(globalIdx + 1).padStart(2, '0')}</td>
                 <td style="border-right: 1px solid #0f172a; padding: 4px 2px;">${item.dateFormatted}</td>
                 <td style="border-right: 1px solid #0f172a; padding: 4px 2px;">${item.timeFormatted}</td>
                 <td style="border-right: 1px solid #0f172a; padding: 4px 2px;">${item.exitTimeFormatted || '-'}</td>
@@ -2407,15 +2411,9 @@ export default function MemberProfile({
             </tbody>
           </table>
         </div>
-      `).join('')
-      : `
-        <div style="padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 10.5px; color: #64748b; background-color: #f8fafc; margin-bottom: 12px;">
-          Nenhum treinamento ou participação em competição registrado no período de ${habStartDate.split('-').reverse().join('/')} a ${habEndDate.split('-').reverse().join('/')}.
-        </div>
       `;
 
-      const pageHtml = `
-        <div style="padding: 20px 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+      const headerHtml = `
           <!-- Official Timbre Header -->
           <div class="pdf-avoid-break" style="text-align: center; border-bottom: 2px solid #cbd5e1; padding-bottom: 8px; margin-bottom: 10px; page-break-inside: avoid; break-inside: avoid;">
             <h1 style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: #0f172a; margin: 0; line-height: 1.3;">
@@ -2432,10 +2430,9 @@ export default function MemberProfile({
               <strong>${clubName}</strong>, Nome Fantasia: <strong>${clubFantasy}</strong>, CR: Nº <strong>${clubCr}</strong> inscrito no CNPJ sob o nº <strong>${clubCnpj}</strong>, com endereço sede, na <strong>${clubAddress}</strong>, <strong>DECLARA</strong>, para fim de comprovação junto ao Exército Brasileiro e a Polícia Federal, que, <strong>${selectedUser.fullName}</strong>, CPF <strong>${selectedUser.cpf || 'Não informado'}</strong>, CR <strong>${selectedUser.crNumber || '000.330.311-00'}</strong>, com endereço: <strong>${athleteAddr}</strong> está regularmente inscrito nesta entidade sob o nº <strong>${athleteRegNum}</strong>, datado de <strong>${affiliationDateExtensive}</strong> e que participou de treinamentos/competições que justificam a aquisição de munição/insumos pleiteada/pleiteados. <strong>O TREINAMENTO FOI REALIZADO CONFORME DESCRIÇÕES</strong>
             </p>
           </div>
+      `;
 
-          <!-- Habituality Cards -->
-          ${activitiesHtml}
-
+      const footerHtml = `
           <!-- Signatures & Footer -->
           <div class="pdf-avoid-break signature-block" style="margin-top: 16px; padding-top: 10px; border-top: 1px solid #cbd5e1; page-break-inside: avoid; break-inside: avoid; text-align: center;">
             <p style="font-size: 10px; color: #1e293b; margin: 0 0 3px 0; page-break-inside: avoid; break-inside: avoid;">Atestamos a veracidade e exatidão dos registros de habitualidade acima especificados.</p>
@@ -2450,14 +2447,38 @@ export default function MemberProfile({
               </span>
             </div>
           </div>
+      `;
+
+      const wrapSection = (inner: string) => `
+        <div style="padding: 20px 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif; color: #0f172a; background: #ffffff; box-sizing: border-box;">
+          ${inner}
         </div>
       `;
+
+      const CHUNK_SIZE = 40;
+      const sections: string[] = [];
+      if (sortedActivities.length === 0) {
+        const emptyHtml = `
+          <div style="padding: 12px; border: 1px solid #cbd5e1; border-radius: 6px; text-align: center; font-size: 10.5px; color: #64748b; background-color: #f8fafc; margin-bottom: 12px;">
+            Nenhum treinamento ou participação em competição registrado no período de ${habStartDate.split('-').reverse().join('/')} a ${habEndDate.split('-').reverse().join('/')}.
+          </div>
+        `;
+        sections.push(wrapSection(`${headerHtml}${emptyHtml}${footerHtml}`));
+      } else {
+        for (let i = 0; i < sortedActivities.length; i += CHUNK_SIZE) {
+          const chunk = sortedActivities.slice(i, i + CHUNK_SIZE);
+          const isFirst = i === 0;
+          const isLast = i + CHUNK_SIZE >= sortedActivities.length;
+          const cardsHtml = chunk.map((item, idx) => renderActivityCard(item, i + idx)).join('');
+          sections.push(wrapSection(`${isFirst ? headerHtml : ''}${cardsHtml}${isLast ? footerHtml : ''}`));
+        }
+      }
 
       const slug = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
       const athleteSlug = slug(selectedUser.fullName || 'atleta');
       const filename = sanitizePdfFilename(`declaracao_habitualidade_${athleteSlug}_${habStartDate}_a_${habEndDate}`);
 
-      await downloadPdfFromHtml(pageHtml, {
+      await downloadMultiSectionPdfFromHtml(sections, {
         filename,
         orientation: 'portrait',
         margin: [6, 6, 6, 6]
@@ -2548,7 +2569,7 @@ export default function MemberProfile({
     { id: 'playoff_card', label: 'Carteirinha Playoff', icon: Trophy, public: false },
     { id: 'shooter_card', label: 'Carteirinha Atirador', icon: Target, public: false },
     { id: 'gg_card', label: 'Carteirinha G&G', icon: CreditCard, public: false },
-    { id: 'trainings', label: 'Treinamentos', icon: PlusCircle, count: trainings.length, public: false },
+    { id: 'trainings', label: 'Treinamentos', icon: PlusCircle, count: filteredTrainings.length, public: false },
     { id: 'declarations', label: 'Declarações', icon: FileText, public: false },
   ];
 
@@ -4952,24 +4973,24 @@ export default function MemberProfile({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center font-mono">
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                   <span className="text-[10px] text-slate-500 uppercase block font-sans font-bold">Total Sessões</span>
-                  <span className="text-base font-bold text-slate-800">{trainings.length}</span>
+                  <span className="text-base font-bold text-slate-800">{filteredTrainings.length}</span>
                 </div>
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                   <span className="text-[10px] text-slate-500 uppercase block font-sans font-bold">Munição Própria</span>
                   <span className="text-base font-bold text-blue-600">
-                    {trainings.reduce((sum, t) => sum + (t.ownAmmoShots || 0), 0)} tiros
+                    {filteredTrainings.reduce((sum, t) => sum + (t.ownAmmoShots || 0), 0)} tiros
                   </span>
                 </div>
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                   <span className="text-[10px] text-slate-500 uppercase block font-sans font-bold">Munição Clube</span>
                   <span className="text-base font-bold text-purple-600">
-                    {trainings.reduce((sum, t) => sum + (t.clubAmmoShots || 0), 0)} tiros
+                    {filteredTrainings.reduce((sum, t) => sum + (t.clubAmmoShots || 0), 0)} tiros
                   </span>
                 </div>
                 <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100">
                   <span className="text-[10px] text-slate-500 uppercase block font-sans font-bold">Total Disparos</span>
                   <span className="text-base font-bold text-emerald-600">
-                    {trainings.reduce((sum, t) => sum + (t.totalShots || (t.ownAmmoShots || 0) + (t.clubAmmoShots || 0)), 0)} tiros
+                    {filteredTrainings.reduce((sum, t) => sum + (t.totalShots || (t.ownAmmoShots || 0) + (t.clubAmmoShots || 0)), 0)} tiros
                   </span>
                 </div>
               </div>
@@ -4980,11 +5001,7 @@ export default function MemberProfile({
                   <span className="text-xs font-bold text-slate-700">Ano:</span>
                   <select
                     value={trainingYearFilter}
-                    onChange={e => {
-                      const val = e.target.value;
-                      setTrainingYearFilter(val);
-                      fetchTrainings(val);
-                    }}
+                    onChange={e => setTrainingYearFilter(e.target.value)}
                     className="bg-white border border-slate-200 text-xs font-bold text-slate-800 rounded-xl px-3 py-1.5 outline-none focus:border-blue-500 cursor-pointer shadow-2xs"
                   >
                     {athleteTrainingYears.map(y => (
@@ -4993,7 +5010,7 @@ export default function MemberProfile({
                   </select>
                 </div>
                 <span className="text-xs font-bold text-slate-500">
-                  {trainings.length} treinamento(s) no período
+                  {filteredTrainings.length} treinamento(s) no período
                 </span>
               </div>
 
@@ -5002,7 +5019,7 @@ export default function MemberProfile({
                   <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
                   <span className="text-xs font-semibold">Carregando registros de treinamentos...</span>
                 </div>
-              ) : trainings.length === 0 ? (
+              ) : filteredTrainings.length === 0 ? (
                 <div className="py-12 text-center text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
                   <Activity className="w-10 h-10 text-slate-300 mx-auto mb-2" />
                   <p className="text-xs font-semibold">Nenhum treinamento registrado ainda no banco de dados.</p>
@@ -5010,7 +5027,7 @@ export default function MemberProfile({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {trainings.map(t => {
+                  {filteredTrainings.map(t => {
                     const formattedDate = formatDisplayDateTime(t.dateTime);
                     const isClubWeapon = t.weaponOwnerType === 'clube';
 
