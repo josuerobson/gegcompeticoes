@@ -1719,7 +1719,7 @@ export async function initDB() {
     await client.query(`
       UPDATE registrations
       SET payment_status = 'approved',
-          approved_at = COALESCE(approved_at, registered_at, NOW())
+          approved_at = COALESCE(approved_at, registered_at, NOW()::text)
       WHERE payment_status != 'approved'
         AND payment_gateway = 'club_invoice'
         AND club_owed_amount IS NOT NULL

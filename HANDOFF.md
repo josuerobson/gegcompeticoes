@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: aprova automaticamente inscrições zeradas e exibe origem do desconto no financeiro` |
-| Data/hora | 2026-12-21T11:45:00-03:00 |
+| Mensagem | `fix: corrige tipo de NOW()::text no COALESCE de registrations.approved_at em db.ts` |
+| Data/hora | 2026-12-21T13:34:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
