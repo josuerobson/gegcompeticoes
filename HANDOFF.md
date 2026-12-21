@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: alinha contagem de habitualidades no perfil do atleta e fatia PDFs extensos em blocos` |
-| Data/hora | 2026-12-16T08:30:00-03:00 |
+| Mensagem | `fix: aprova automaticamente inscrições zeradas e exibe origem do desconto no financeiro` |
+| Data/hora | 2026-12-21T11:45:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Aprovação Automática de Inscrições Zeradas (`R$ 0,00`) e Tooltip de Origem do Desconto no Financeiro (`server.ts`, `src/db.ts`, `src/components/AdminPanel.tsx`)**:
+  - **Problema Reportado**: Inscrição feita pelo clube filiado com 100% de desconto do pacote legado (`Combo 2026` em `legacy_multi_discounts`) estava sendo gravada com `payment_status = 'pending'`, `payment_gateway = 'club_invoice'` e `club_owed_amount = 0.00`, ficando presa como `PENDENTE (FATURA CLUBE)` sem poder gerar PIX/fatura (`totalAmount <= 0`). Além disso, o gestor precisava visualizar quais outras inscrições do atleta geraram o desconto zerado.
+  - **Solução Implementada**:
+    1. **Backend (`server.ts`)**: Nos fluxos de inscrição em lote pelo clube (`POST /api/championships/:id/register-bulk`, `POST /api/multi-championships/:id/register-bulk` e `POST /api/idsc/courses/:id/register-bulk`), inscrições com `clubOwedAmount <= 0` (clube filiado) ou `valorPago <= 0` (próprio clube) agora são gravadas diretamente com `payment_status = 'approved'` e `approved_at = NOW()`. Na inscrição individual (`POST /api/championships/:id/register`), inscrições com `valorPago <= 0` também são aprovadas automaticamente sem acionar o Sicoob PIX.
+    2. **Backfill Idempotente (`src/db.ts`)**: Atualização automática no startup para aprovar inscrições `club_invoice` que estejam `pending` com `club_owed_amount <= 0` (em `registrations` e `idsc_registrations`).
+    3. **Tooltip no Financeiro do Clube (`src/components/AdminPanel.tsx`)**: Carregamento de `/api/legacy-multi-discounts` em `loadClubInvoiceData` e tooltip ao passar o mouse sobre valores `R$ 0.00` no modal de detalhamento do campeonato, exibindo as demais inscrições do atleta no mesmo pacote com campeonato, etapa, modalidade e valor.
+  - **O que NÃO fazer no futuro**: Nunca gravar `payment_status = 'pending'` para `club_invoice` com `club_owed_amount <= 0` nem tentar emitir cobrança Sicoob PIX com valor `<= 0`.
 
 - **Alinhamento de Habitualidades entre Perfil do Atleta e Painel do Clube + Chunking de PDFs Extensos (`MemberProfile.tsx`, `ClubReportsViewer.tsx`)**:
   - **Problema Reportado**: (1) No mesmo período (`01/01/2023` a `16/12/2026`), o perfil do atleta mostrava `255` registros enquanto o painel do clube mostrava `719` habitualidades; (2) Ao gerar o PDF pelo perfil do clube (`100` páginas), todas as páginas saíam em branco, enquanto pelo perfil do atleta (`37` páginas) saíam preenchidas.

@@ -1714,6 +1714,26 @@ export async function initDB() {
         ADD COLUMN IF NOT EXISTS manual_paid_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
     `);
 
+    // Aprova automaticamente inscrições de fatura de clube com valor devido R$ 0,00
+    // (ex.: 100% de desconto por pacote/combo ou taxa zerada) que ficaram presas como 'pending'.
+    await client.query(`
+      UPDATE registrations
+      SET payment_status = 'approved',
+          approved_at = COALESCE(approved_at, registered_at, NOW())
+      WHERE payment_status != 'approved'
+        AND payment_gateway = 'club_invoice'
+        AND club_owed_amount IS NOT NULL
+        AND club_owed_amount <= 0;
+
+      UPDATE idsc_registrations
+      SET payment_status = 'approved',
+          approved_at = COALESCE(approved_at, registered_at, NOW())
+      WHERE payment_status != 'approved'
+        AND payment_gateway = 'club_invoice'
+        AND club_owed_amount IS NOT NULL
+        AND club_owed_amount <= 0;
+    `);
+
     // Migração idempotente única: consolida saldos legados por calibre (ammo_athlete_balances)
     // para o novo saldo unificado independente de calibre e isolado por clube (ammo_athlete_club_balances),
     // garantindo que saldos negativos anteriores sejam zerados (mínimo 0).

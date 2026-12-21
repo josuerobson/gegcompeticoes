@@ -10778,20 +10778,24 @@ export default function AdminPanel({
   const [generatingInvoiceKey, setGeneratingInvoiceKey] = useState<string | null>(null);
   const [invoicePixModal, setInvoicePixModal] = useState<{ pixCopiaECola: string; txId: string } | null>(null);
   const [invoiceError, setInvoiceError] = useState('');
+  const [financeiroLegacyDiscounts, setFinanceiroLegacyDiscounts] = useState<LegacyMultiDiscount[]>([]);
 
   const loadClubInvoiceData = async (allClubs: boolean) => {
     if (!currentUser) return;
     try {
       const summaryUrl = allClubs ? '/api/club-invoices/unbilled-summary' : `/api/club-invoices/unbilled-summary?clubId=${currentUser.clubId}`;
       const historyUrl = allClubs ? '/api/club-invoices' : `/api/club-invoices?clubId=${currentUser.clubId}`;
-      const [summaryRes, historyRes] = await Promise.all([
+      const [summaryRes, historyRes, legacyRes] = await Promise.all([
         fetch(summaryUrl, { headers: { 'x-user-id': currentUser.id } }),
         fetch(historyUrl, { headers: { 'x-user-id': currentUser.id } }),
+        fetch('/api/legacy-multi-discounts', { headers: { 'x-user-id': currentUser.id } }),
       ]);
       const summaryData = await summaryRes.json();
       const historyData = await historyRes.json();
+      const legacyData = await legacyRes.json();
       if (summaryRes.ok) setInvoiceEntries(summaryData.entries || []);
       if (historyRes.ok) setInvoiceHistory(historyData.invoices || []);
+      if (legacyRes.ok) setFinanceiroLegacyDiscounts(legacyData.legacyMultiDiscounts || []);
     } catch (e) {
       console.error('Error loading club invoice data:', e);
     }
@@ -12121,6 +12125,43 @@ export default function AdminPanel({
         const detailPendingOwedTotal = detailPendingOwed.reduce((sum, r) => sum + (r.clubOwedAmount || 0), 0);
         const detailCreditorClubId = detailChampionship?.clubId;
         const detailCreditorClubName = detailCreditorClubId ? (clubs.find(c => c.id === detailCreditorClubId)?.name || detailCreditorClubId) : '';
+        const getZeroDiscountSources = (reg: Registration) => {
+          const matchingPkgs = financeiroLegacyDiscounts.filter(pkg =>
+            pkg.principalChampionshipId === reg.championshipId ||
+            pkg.champ2ChampionshipId === reg.championshipId ||
+            pkg.champ3ChampionshipId === reg.championshipId
+          );
+          const otherChampIds = new Set<string>();
+          for (const pkg of matchingPkgs) {
+            if (pkg.principalChampionshipId && pkg.principalChampionshipId !== reg.championshipId) otherChampIds.add(pkg.principalChampionshipId);
+            if (pkg.champ2ChampionshipId && pkg.champ2ChampionshipId !== reg.championshipId) otherChampIds.add(pkg.champ2ChampionshipId);
+            if (pkg.champ3ChampionshipId && pkg.champ3ChampionshipId !== reg.championshipId) otherChampIds.add(pkg.champ3ChampionshipId);
+          }
+          const seenRegIds = new Set<string>();
+          const items = registrations
+            .filter(other => other.userId === reg.userId && otherChampIds.has(other.championshipId))
+            .filter(other => {
+              if (seenRegIds.has(other.id)) return false;
+              seenRegIds.add(other.id);
+              return true;
+            })
+            .map(other => {
+              const otherChamp = championships.find(c => c.id === other.championshipId);
+              const otherStage = stages.find(s => s.id === other.stageId);
+              const otherModality = modalities.find(m => m.id === other.modalityId);
+              return {
+                id: other.id,
+                championshipTitle: otherChamp?.title || other.championshipId,
+                stageLabel: otherStage ? `Etapa ${otherStage.stageNum}${otherStage.title ? ` — ${otherStage.title}` : ''}` : 'Etapa não identificada',
+                modalityName: otherModality?.name || 'Modalidade não identificada',
+                value: netValue(other),
+              };
+            });
+          return {
+            packageTitles: matchingPkgs.map(p => p.title).filter(Boolean),
+            items,
+          };
+        };
         const isFranchisorGG = (clubId?: string | null, clubName?: string | null) =>
           clubId === 'club_aranas' || /aran[aã]s/i.test(clubName || '');
         const formatCreditorDisplayName = (clubId?: string | null, clubName?: string | null) =>
@@ -12408,7 +12449,7 @@ export default function AdminPanel({
                             <h5 className="font-bold text-xs text-slate-800">Etapa {stage.stageNum} — {stage.title}</h5>
                             <span className="text-[10px] text-slate-400 font-mono">{stage.date ? formatDisplayDate(stage.date) : ''}</span>
                           </div>
-                          <div className="overflow-x-auto text-xs border border-slate-100 rounded-xl">
+                          <div className="overflow-x-auto md:overflow-visible text-xs border border-slate-100 rounded-xl">
                             <table className="w-full text-left">
                               <thead>
                                 <tr className="border-b border-slate-100 bg-slate-50 text-[10px] text-slate-400 font-mono uppercase">
@@ -12446,7 +12487,38 @@ export default function AdminPanel({
                                           {isPaid ? 'Pago' : (r.clubOwedAmount != null ? 'Pendente (fatura clube)' : 'Pendente (PIX atleta)')}
                                         </span>
                                       </td>
-                                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">R$ {netValue(r).toFixed(2)}</td>
+                                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
+                                        {netValue(r) <= 0 ? (() => {
+                                          const discountInfo = getZeroDiscountSources(r);
+                                          return (
+                                            <div className="relative inline-block group/zeroval">
+                                              <span className="cursor-help border-b border-dotted border-slate-400">R$ {netValue(r).toFixed(2)}</span>
+                                              <div className="pointer-events-none absolute right-0 bottom-full mb-1.5 hidden group-hover/zeroval:block z-30 min-w-[280px] max-w-sm whitespace-normal text-left font-sans font-normal bg-slate-900 text-white text-[10px] px-3 py-2.5 rounded-lg shadow-xl">
+                                                {discountInfo.items.length > 0 ? (
+                                                  <div className="space-y-1.5">
+                                                    <div className="font-bold text-emerald-300">
+                                                      Desconto aplicado{discountInfo.packageTitles.length > 0 ? ` (${discountInfo.packageTitles.join(', ')})` : ''}:
+                                                    </div>
+                                                    {discountInfo.items.map(item => (
+                                                      <div key={item.id} className="border-t border-slate-700/80 pt-1 leading-snug">
+                                                        <div className="font-semibold text-white">{item.championshipTitle}</div>
+                                                        <div className="text-slate-300">
+                                                          {item.stageLabel} · {item.modalityName} · <span className="font-mono font-bold text-emerald-300">R$ {item.value.toFixed(2)}</span>
+                                                        </div>
+                                                      </div>
+                                                    ))}
+                                                  </div>
+                                                ) : (
+                                                  <div className="text-slate-200">Inscrição isenta / sem valor devido ao organizador.</div>
+                                                )}
+                                                <div className="absolute right-3 top-full w-2 h-2 bg-slate-900 rotate-45 -mt-1" />
+                                              </div>
+                                            </div>
+                                          );
+                                        })() : (
+                                          <>R$ {netValue(r).toFixed(2)}</>
+                                        )}
+                                      </td>
                                       <td className="py-2 px-3 text-right font-mono text-slate-400">
                                         {formatDisplayDate(isPaid ? (r.approvedAt || r.dataPagamento || r.registeredAt) : r.registeredAt)}
                                       </td>

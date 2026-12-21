@@ -1595,6 +1595,7 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
     const results: Array<{ userId: string; status: 'inscrito' | 'reinscrito' | 'erro'; message?: string }> = [];
     let ownClubPendingCount = 0; // atletas do clube organizador do pacote
     let clubInvoiceCount = 0;
+    let freeApprovedCount = 0;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
@@ -1646,37 +1647,45 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
             if (isAffiliateClub) {
               const itemPercentual = Number(champRow.rows[0]?.percentual_clube) || 0;
               const clubOwedAmount = Number(valorUnitario) * (1 - itemPercentual / 100);
+              const roundedOwed = Number(clubOwedAmount.toFixed(2));
+              const isZeroOwed = roundedOwed <= 0;
+              const nowIso = new Date().toISOString();
               await client.query(
                 `INSERT INTO registrations (
                   id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
-                  payment_method, payment_status, completion_status, registered_at,
+                  payment_method, payment_status, completion_status, registered_at, approved_at,
                   disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
                   multi_championship_id, payment_gateway, club_owed_amount
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,false,0,$11,$12,$13,$14,$15,'club_invoice',$16)`,
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix',$10,'pending',$11,$12,false,0,$13,$14,$15,$16,$17,'club_invoice',$18)`,
                 [
                   regId, item.championshipId, athlete.userId, clubId, modalityId, item.stageId, athlete.weaponId, athleteWeaponSource,
-                  athlete.crNumber, new Date().toISOString(), currentUser.id,
-                  isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId, clubOwedAmount.toFixed(2)
+                  athlete.crNumber, isZeroOwed ? 'approved' : 'pending', nowIso, isZeroOwed ? nowIso : null, currentUser.id,
+                  isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId, roundedOwed.toFixed(2)
                 ]
               );
-              clubInvoiceCount++;
+              if (isZeroOwed) freeApprovedCount++;
+              else clubInvoiceCount++;
             } else {
               // Atleta do clube organizador: pagamento pendente, sem PIX no
               // ato (gerado depois via /api/registrations/pay-batch).
+              // Se o valor for R$ 0,00, aprova automaticamente.
+              const isZeroValor = Number(valorUnitario) <= 0;
+              const nowIso = new Date().toISOString();
               await client.query(
                 `INSERT INTO registrations (
                   id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
-                  payment_method, payment_status, completion_status, registered_at,
+                  payment_method, payment_status, completion_status, registered_at, approved_at,
                   disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
                   multi_championship_id
-                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,false,0,$11,$12,$13,$14,$15)`,
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix',$10,'pending',$11,$12,false,0,$13,$14,$15,$16,$17)`,
                 [
                   regId, item.championshipId, athlete.userId, clubId, modalityId, item.stageId, athlete.weaponId, athleteWeaponSource,
-                  athlete.crNumber, new Date().toISOString(), currentUser.id,
+                  athlete.crNumber, isZeroValor ? 'approved' : 'pending', nowIso, isZeroValor ? nowIso : null, currentUser.id,
                   isReinscricao ? 'reinscrição' : 'normal', valorUnitario, dataPagamento, multiId
                 ]
               );
-              ownClubPendingCount++;
+              if (isZeroValor) freeApprovedCount++;
+              else ownClubPendingCount++;
             }
           }
 
@@ -1693,7 +1702,7 @@ app.post('/api/multi-championships/:id/register-bulk', requireAdmin, async (req,
       }
       await client.query('COMMIT');
 
-      if (clubInvoiceCount === 0 && ownClubPendingCount === 0) {
+      if (clubInvoiceCount === 0 && ownClubPendingCount === 0 && freeApprovedCount === 0) {
         return res.status(400).json({ success: false, results, error: 'Nenhum atleta pôde ser inscrito.' });
       }
 
@@ -2010,6 +2019,7 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
     const results: Array<{ userId: string; status: 'inscrito' | 'reinscrito' | 'erro'; message?: string }> = [];
     let ownClubPendingCount = 0;
     let clubInvoiceCount = 0;
+    let freeApprovedCount = 0;
     for (const athlete of athletes) {
       try {
         const userRes = await pool.query('SELECT club_id, full_name, cpf FROM users WHERE id = $1', [athlete.userId]);
@@ -2035,20 +2045,26 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
 
         if (isAffiliateClub) {
           const clubOwedAmount = valorPago * (1 - (Number(champ.club_percentage) || 0) / 100);
+          const roundedOwed = Number(clubOwedAmount.toFixed(2));
+          const isZeroOwed = roundedOwed <= 0;
           await pool.query(
-            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at, payment_gateway, club_owed_amount)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pix','pending',NOW(),'club_invoice',$11)`,
-            [id, courseId, athlete.userId, clubId, athlete.weaponId, athleteWeaponSource, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, clubOwedAmount.toFixed(2)]
+            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at, approved_at, payment_gateway, club_owed_amount)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pix',$11,NOW(),$12,'club_invoice',$13)`,
+            [id, courseId, athlete.userId, clubId, athlete.weaponId, athleteWeaponSource, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, isZeroOwed ? 'approved' : 'pending', isZeroOwed ? new Date().toISOString() : null, roundedOwed.toFixed(2)]
           );
-          clubInvoiceCount++;
+          if (isZeroOwed) freeApprovedCount++;
+          else clubInvoiceCount++;
         } else {
           // Atleta do clube organizador: pagamento pendente, sem PIX no ato.
+          // Se o valor for R$ 0,00, aprova automaticamente.
+          const isZeroValor = Number(valorPago) <= 0;
           await pool.query(
-            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pix','pending',NOW())`,
-            [id, courseId, athlete.userId, clubId, athlete.weaponId, athleteWeaponSource, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago]
+            `INSERT INTO idsc_registrations (id, course_id, user_id, club_id, weapon_id, weapon_source, cr_number, registered_by_user_id, registration_type, valor_pago, payment_method, payment_status, registered_at, approved_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pix',$11,NOW(),$12)`,
+            [id, courseId, athlete.userId, clubId, athlete.weaponId, athleteWeaponSource, athlete.crNumber || 'N/A', currentUser.id, isReinscricao ? 'reinscrição' : 'normal', valorPago, isZeroValor ? 'approved' : 'pending', isZeroValor ? new Date().toISOString() : null]
           );
-          ownClubPendingCount++;
+          if (isZeroValor) freeApprovedCount++;
+          else ownClubPendingCount++;
         }
         results.push({ userId: athlete.userId, status: isReinscricao ? 'reinscrito' : 'inscrito' });
       } catch (e: any) {
@@ -2056,7 +2072,7 @@ app.post('/api/idsc/courses/:id/register-bulk', requireAdmin, async (req, res) =
       }
     }
 
-    if (clubInvoiceCount === 0 && ownClubPendingCount === 0) {
+    if (clubInvoiceCount === 0 && ownClubPendingCount === 0 && freeApprovedCount === 0) {
       return res.status(400).json({ success: false, results, error: 'Nenhum atleta pôde ser inscrito.' });
     }
 
@@ -4917,10 +4933,8 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
       : baseValorPago;
     const dataPagamento = new Date().toISOString().split('T')[0];
 
-    const sicoobConfig = champ.clubId ? await getSicoobConfig(pool, champ.clubId) : null;
-    if (!sicoobConfig || !sicoobConfig.clientId || !sicoobConfig.pixKey) {
-      return res.status(400).json({ error: 'Pagamentos via PIX (Sicoob) ainda não foram configurados pelo clube responsável por este campeonato. Avise a diretoria.' });
-    }
+    const isFree = Number(valorPago) <= 0;
+    const nowIso = new Date().toISOString();
 
     const newReg: Registration = {
       id: `reg_${Date.now()}`,
@@ -4933,29 +4947,36 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
       weaponSource: resolvedWeaponSource,
       crNumber,
       paymentMethod,
-      paymentStatus: 'pending',
+      paymentStatus: isFree ? 'approved' : 'pending',
       completionStatus: 'pending',
-      registeredAt: new Date().toISOString(),
-      txId: generateSicoobTxId(),
+      registeredAt: nowIso,
+      approvedAt: isFree ? nowIso : undefined,
+      txId: isFree ? undefined : generateSicoobTxId(),
       disqualified: false,
       penalty: 0,
       registeredByUserId: currentUser.id,
       registrationType,
       valorPago,
       dataPagamento,
-      paymentGateway: 'sicoob',
+      paymentGateway: isFree ? 'manual' : 'sicoob',
     };
 
-    // Gera a cobrança PIX ANTES de gravar no banco — se o Sicoob falhar,
-    // nenhuma inscrição órfã/duplicada é criada.
-    const cob = await createOrUpdateCob(sicoobConfig, {
-      txid: newReg.txId!,
-      valor: Number(valorPago),
-      devedorNome: currentUser.fullName,
-      devedorCpf: currentUser.cpf,
-      solicitacaoPagador: `Inscrição - ${champ.title}`.slice(0, 140),
-    });
-    newReg.pixCopiaECola = cob.pixCopiaECola;
+    if (!isFree) {
+      const sicoobConfig = champ.clubId ? await getSicoobConfig(pool, champ.clubId) : null;
+      if (!sicoobConfig || !sicoobConfig.clientId || !sicoobConfig.pixKey) {
+        return res.status(400).json({ error: 'Pagamentos via PIX (Sicoob) ainda não foram configurados pelo clube responsável por este campeonato. Avise a diretoria.' });
+      }
+      // Gera a cobrança PIX ANTES de gravar no banco — se o Sicoob falhar,
+      // nenhuma inscrição órfã/duplicada é criada.
+      const cob = await createOrUpdateCob(sicoobConfig, {
+        txid: newReg.txId!,
+        valor: Number(valorPago),
+        devedorNome: currentUser.fullName,
+        devedorCpf: currentUser.cpf,
+        solicitacaoPagador: `Inscrição - ${champ.title}`.slice(0, 140),
+      });
+      newReg.pixCopiaECola = cob.pixCopiaECola;
+    }
 
     const client = await pool.connect();
     try {
@@ -4963,11 +4984,11 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
       await client.query(
         `INSERT INTO registrations (
           id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
-          payment_method, payment_status, completion_status, registered_at, tx_id,
+          payment_method, payment_status, completion_status, registered_at, approved_at, tx_id,
           disqualified, penalty, registered_by_user_id, registration_type, valor_pago, data_pagamento,
           payment_gateway, pix_copia_e_cola
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`,
         [
           newReg.id,
           newReg.championshipId,
@@ -4982,6 +5003,7 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
           newReg.paymentStatus,
           newReg.completionStatus,
           newReg.registeredAt,
+          newReg.approvedAt || null,
           newReg.txId || null,
           newReg.disqualified,
           newReg.penalty,
@@ -4990,7 +5012,7 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
           newReg.valorPago,
           newReg.dataPagamento,
           newReg.paymentGateway,
-          newReg.pixCopiaECola,
+          newReg.pixCopiaECola || null,
         ]
       );
 
@@ -6113,6 +6135,7 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
   const results: Array<{ userId: string; status: 'inscrito' | 'reinscrito' | 'erro'; message?: string }> = [];
   let ownClubPendingCount = 0; // atletas do clube organizador: pagamento pendente, sem PIX no ato
   let clubInvoiceCount = 0; // quantos ficaram pendentes de fatura (clube filiado)
+  let freeApprovedCount = 0; // inscrições com valor devido R$ 0,00 (aprovadas na hora)
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -6168,38 +6191,45 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
 
         if (isAffiliateClub) {
           const clubOwedAmount = Number(valorPago) * (1 - (Number(champ.percentualClube) || 0) / 100);
+          const roundedOwed = Number(clubOwedAmount.toFixed(2));
+          const isZeroOwed = roundedOwed <= 0;
+          const nowIso = new Date().toISOString();
           await client.query(
             `INSERT INTO registrations
               (id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
-               payment_method, payment_status, completion_status, registered_at,
+               payment_method, payment_status, completion_status, registered_at, approved_at,
                registered_by_user_id, registration_type, valor_pago, data_pagamento, disqualified, penalty,
                payment_gateway, club_owed_amount)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,$11,$12,$13,$14,false,0,'club_invoice',$15)`,
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix',$10,'pending',$11,$12,$13,$14,$15,$16,false,0,'club_invoice',$17)`,
             [
               regId, championshipId, athlete.userId, clubId, modalityId, stageId, athlete.weaponId,
-              athleteWeaponSource, athlete.crNumber, new Date().toISOString(), currentUser.id, regType, valorPago, dataPagamento,
-              clubOwedAmount.toFixed(2)
+              athleteWeaponSource, athlete.crNumber, isZeroOwed ? 'approved' : 'pending', nowIso, isZeroOwed ? nowIso : null, currentUser.id, regType, valorPago, dataPagamento,
+              roundedOwed.toFixed(2)
             ]
           );
-          clubInvoiceCount++;
+          if (isZeroOwed) freeApprovedCount++;
+          else clubInvoiceCount++;
           results.push({ userId: athlete.userId, status: isReinscricao ? 'reinscrito' : 'inscrito' });
         } else {
           // Atleta do próprio clube organizador: também não gera PIX agora.
           // Fica liberado para participar com pagamento pendente (sem tx_id);
           // o PIX é gerado depois, quando o pagamento for feito de fato
-          // (POST /api/registrations/pay-batch).
+          // (POST /api/registrations/pay-batch). Se o valor for R$ 0,00, aprova automaticamente.
+          const isZeroValor = Number(valorPago) <= 0;
+          const nowIso = new Date().toISOString();
           await client.query(
             `INSERT INTO registrations
               (id, championship_id, user_id, club_id, modality_id, stage_id, weapon_id, weapon_source, cr_number,
-               payment_method, payment_status, completion_status, registered_at,
+               payment_method, payment_status, completion_status, registered_at, approved_at,
                registered_by_user_id, registration_type, valor_pago, data_pagamento, disqualified, penalty)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix','pending','pending',$10,$11,$12,$13,$14,false,0)`,
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'pix',$10,'pending',$11,$12,$13,$14,$15,$16,false,0)`,
             [
               regId, championshipId, athlete.userId, clubId, modalityId, stageId, athlete.weaponId,
-              athleteWeaponSource, athlete.crNumber, new Date().toISOString(), currentUser.id, regType, valorPago, dataPagamento
+              athleteWeaponSource, athlete.crNumber, isZeroValor ? 'approved' : 'pending', nowIso, isZeroValor ? nowIso : null, currentUser.id, regType, valorPago, dataPagamento
             ]
           );
-          ownClubPendingCount++;
+          if (isZeroValor) freeApprovedCount++;
+          else ownClubPendingCount++;
           results.push({ userId: athlete.userId, status: isReinscricao ? 'reinscrito' : 'inscrito' });
         }
       } catch (e: any) {
@@ -6208,7 +6238,7 @@ app.post('/api/championships/:id/register-bulk', requireAdmin, async (req, res) 
     }
     await client.query('COMMIT');
 
-    if (clubInvoiceCount === 0 && ownClubPendingCount === 0) {
+    if (clubInvoiceCount === 0 && ownClubPendingCount === 0 && freeApprovedCount === 0) {
       return res.status(400).json({ success: false, results, error: 'Nenhum atleta pôde ser inscrito.' });
     }
 
