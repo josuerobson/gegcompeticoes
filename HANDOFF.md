@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: corrige tipo de NOW()::text no COALESCE de registrations.approved_at em db.ts` |
-| Data/hora | 2026-12-21T13:34:00-03:00 |
+| Mensagem | `fix: exibe detalhes do desconto zerado ao tocar no R$ 0.00 no celular` |
+| Data/hora | 2026-12-22T10:02:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -63,7 +63,7 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
   - **Solução Implementada**:
     1. **Backend (`server.ts`)**: Nos fluxos de inscrição em lote pelo clube (`POST /api/championships/:id/register-bulk`, `POST /api/multi-championships/:id/register-bulk` e `POST /api/idsc/courses/:id/register-bulk`), inscrições com `clubOwedAmount <= 0` (clube filiado) ou `valorPago <= 0` (próprio clube) agora são gravadas diretamente com `payment_status = 'approved'` e `approved_at = NOW()`. Na inscrição individual (`POST /api/championships/:id/register`), inscrições com `valorPago <= 0` também são aprovadas automaticamente sem acionar o Sicoob PIX.
     2. **Backfill Idempotente (`src/db.ts`)**: Atualização automática no startup para aprovar inscrições `club_invoice` que estejam `pending` com `club_owed_amount <= 0` (em `registrations` e `idsc_registrations`).
-    3. **Tooltip no Financeiro do Clube (`src/components/AdminPanel.tsx`)**: Carregamento de `/api/legacy-multi-discounts` em `loadClubInvoiceData` e tooltip ao passar o mouse sobre valores `R$ 0.00` no modal de detalhamento do campeonato, exibindo as demais inscrições do atleta no mesmo pacote com campeonato, etapa, modalidade e valor.
+    3. **Tooltip no Financeiro do Clube (`src/components/AdminPanel.tsx`)**: Carregamento de `/api/legacy-multi-discounts` em `loadClubInvoiceData` e tooltip/popover ao passar o mouse (desktop) ou tocar no valor `R$ 0.00` (celular, com painel fixo sem recorte de overflow) no modal de detalhamento do campeonato, exibindo as demais inscrições do atleta no mesmo pacote com campeonato, etapa, modalidade e valor.
   - **O que NÃO fazer no futuro**: Nunca gravar `payment_status = 'pending'` para `club_invoice` com `club_owed_amount <= 0` nem tentar emitir cobrança Sicoob PIX com valor `<= 0`.
 
 - **Alinhamento de Habitualidades entre Perfil do Atleta e Painel do Clube + Chunking de PDFs Extensos (`MemberProfile.tsx`, `ClubReportsViewer.tsx`)**:

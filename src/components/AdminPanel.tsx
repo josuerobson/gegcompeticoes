@@ -10779,6 +10779,7 @@ export default function AdminPanel({
   const [invoicePixModal, setInvoicePixModal] = useState<{ pixCopiaECola: string; txId: string } | null>(null);
   const [invoiceError, setInvoiceError] = useState('');
   const [financeiroLegacyDiscounts, setFinanceiroLegacyDiscounts] = useState<LegacyMultiDiscount[]>([]);
+  const [openZeroTooltipId, setOpenZeroTooltipId] = useState<string | null>(null);
 
   const loadClubInvoiceData = async (allClubs: boolean) => {
     if (!currentUser) return;
@@ -12379,7 +12380,7 @@ export default function AdminPanel({
                     </p>
                   </div>
                   <button
-                    onClick={() => { setFinanceiroDetailChampionshipId(null); setChampInvoiceError(''); }}
+                    onClick={() => { setFinanceiroDetailChampionshipId(null); setChampInvoiceError(''); setOpenZeroTooltipId(null); }}
                     className="text-slate-400 hover:text-slate-600 cursor-pointer"
                   >
                     <X className="w-5 h-5" />
@@ -12490,29 +12491,66 @@ export default function AdminPanel({
                                       <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
                                         {netValue(r) <= 0 ? (() => {
                                           const discountInfo = getZeroDiscountSources(r);
+                                          const isTooltipOpen = openZeroTooltipId === r.id;
+                                          const tooltipBody = discountInfo.items.length > 0 ? (
+                                            <div className="space-y-1.5">
+                                              <div className="font-bold text-emerald-300">
+                                                Desconto aplicado{discountInfo.packageTitles.length > 0 ? ` (${discountInfo.packageTitles.join(', ')})` : ''}:
+                                              </div>
+                                              {discountInfo.items.map(item => (
+                                                <div key={item.id} className="border-t border-slate-700/80 pt-1 leading-snug">
+                                                  <div className="font-semibold text-white">{item.championshipTitle}</div>
+                                                  <div className="text-slate-300">
+                                                    {item.stageLabel} · {item.modalityName} · <span className="font-mono font-bold text-emerald-300">R$ {item.value.toFixed(2)}</span>
+                                                  </div>
+                                                </div>
+                                              ))}
+                                            </div>
+                                          ) : (
+                                            <div className="text-slate-200">Inscrição isenta / sem valor devido ao organizador.</div>
+                                          );
                                           return (
                                             <div className="relative inline-block group/zeroval">
-                                              <span className="cursor-help border-b border-dotted border-slate-400">R$ {netValue(r).toFixed(2)}</span>
-                                              <div className="pointer-events-none absolute right-0 bottom-full mb-1.5 hidden group-hover/zeroval:block z-30 min-w-[280px] max-w-sm whitespace-normal text-left font-sans font-normal bg-slate-900 text-white text-[10px] px-3 py-2.5 rounded-lg shadow-xl">
-                                                {discountInfo.items.length > 0 ? (
-                                                  <div className="space-y-1.5">
-                                                    <div className="font-bold text-emerald-300">
-                                                      Desconto aplicado{discountInfo.packageTitles.length > 0 ? ` (${discountInfo.packageTitles.join(', ')})` : ''}:
-                                                    </div>
-                                                    {discountInfo.items.map(item => (
-                                                      <div key={item.id} className="border-t border-slate-700/80 pt-1 leading-snug">
-                                                        <div className="font-semibold text-white">{item.championshipTitle}</div>
-                                                        <div className="text-slate-300">
-                                                          {item.stageLabel} · {item.modalityName} · <span className="font-mono font-bold text-emerald-300">R$ {item.value.toFixed(2)}</span>
-                                                        </div>
-                                                      </div>
-                                                    ))}
-                                                  </div>
-                                                ) : (
-                                                  <div className="text-slate-200">Inscrição isenta / sem valor devido ao organizador.</div>
-                                                )}
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setOpenZeroTooltipId(prev => (prev === r.id ? null : r.id));
+                                                }}
+                                                className="cursor-help border-b border-dotted border-slate-400 touch-manipulation"
+                                              >
+                                                R$ {netValue(r).toFixed(2)}
+                                              </button>
+                                              {/* Desktop: hover ou clique */}
+                                              <div className={`pointer-events-none absolute right-0 bottom-full mb-1.5 ${isTooltipOpen ? 'hidden md:block' : 'hidden md:group-hover/zeroval:block'} z-30 min-w-[280px] max-w-sm whitespace-normal text-left font-sans font-normal bg-slate-900 text-white text-[10px] px-3 py-2.5 rounded-lg shadow-xl`}>
+                                                {tooltipBody}
                                                 <div className="absolute right-3 top-full w-2 h-2 bg-slate-900 rotate-45 -mt-1" />
                                               </div>
+                                              {/* Mobile: toque no R$ 0.00 (sem recorte por overflow da tabela) */}
+                                              {isTooltipOpen && (
+                                                <div className="md:hidden">
+                                                  <div
+                                                    className="fixed inset-0 z-[55] bg-black/25"
+                                                    onClick={(e) => { e.stopPropagation(); setOpenZeroTooltipId(null); }}
+                                                  />
+                                                  <div
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    className="fixed inset-x-4 bottom-4 z-[60] whitespace-normal text-left font-sans font-normal bg-slate-900 text-white text-xs px-3.5 py-3 rounded-xl shadow-2xl border border-slate-700"
+                                                  >
+                                                    <div className="flex items-start justify-between gap-2">
+                                                      <div className="flex-1">{tooltipBody}</div>
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setOpenZeroTooltipId(null)}
+                                                        className="text-slate-400 hover:text-white p-0.5 shrink-0"
+                                                        aria-label="Fechar detalhes do desconto"
+                                                      >
+                                                        <X className="w-4 h-4" />
+                                                      </button>
+                                                    </div>
+                                                  </div>
+                                                </div>
+                                              )}
                                             </div>
                                           );
                                         })() : (
