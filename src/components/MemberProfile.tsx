@@ -13,6 +13,7 @@ import { annuityStatus, ANNUITY_STATUS_LABELS } from '../utils/financeReports';
 import { downloadMultiSectionPdfFromHtml, downloadPdfFromElement, downloadPdfFromHtml, sanitizePdfFilename } from '../utils/pdfDownloader';
 import { getLocalSaoPauloDateTime, formatDisplayDate, formatDisplayDateTime, getDaysUntilDate } from '../utils/dateUtils';
 import { formatExitAndDuration } from '../utils/habitualitiesExport';
+import { getMissingProfileFields } from '../utils/profileCompleteness';
 import {
   ShieldCheck, HelpCircle, Activity, Award, Grid, Target, CheckCircle2, XCircle, MapPin,
   DollarSign, Calendar, CreditCard, LogOut, FileText, Trophy,
@@ -3011,6 +3012,26 @@ export default function MemberProfile({
                   </span>
                 )}
               </div>
+
+              {!isRegistrationComplete && (() => {
+                const missingFields = getMissingProfileFields(selectedUser, myClub);
+                if (missingFields.length === 0) return null;
+                return (
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-2 text-left">
+                    <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      Faltam os seguintes campos obrigatórios para liberar inscrições em campeonatos:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {missingFields.map(field => (
+                        <span key={field} className="bg-white border border-amber-200 text-amber-900 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg">
+                          {field}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {isClubAdmin ? (
                 myClub ? (

@@ -19,6 +19,7 @@ import ChampionshipFinanceReport from './ChampionshipFinanceReport';
 import { PixReconciliation } from './PixReconciliation';
 import FranchiseFinancialReport from './FranchiseFinancialReport';
 import { annuityStatus, parseExpiry, ANNUITY_STATUS_LABELS } from '../utils/financeReports';
+import { getMissingProfileFields } from '../utils/profileCompleteness';
 import {
   ShieldAlert, PlusCircle, Award, Target, Save, CheckCircle, CheckCircle2, Calendar, Trophy, AlertCircle, Sparkles,
   DollarSign, CreditCard, FileText, Users, Disc, Globe, Activity, ChevronDown, ChevronUp, Printer,
@@ -14701,6 +14702,25 @@ export default function AdminPanel({
                     {editAthleteError && (
                       <div className="bg-red-50 text-red-700 p-3 rounded-xl text-xs font-semibold">{editAthleteError}</div>
                     )}
+                    {(() => {
+                      const missingAthleteFields = getMissingProfileFields({ ...editingAthlete, ...editAthleteForm });
+                      if (missingAthleteFields.length === 0) return null;
+                      return (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
+                          <p className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                            Cadastro incompleto para inscrições — campos obrigatórios pendentes:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {missingAthleteFields.map(field => (
+                              <span key={field} className="bg-white border border-amber-200 text-amber-900 text-[11px] font-semibold px-2 py-0.5 rounded-lg">
+                                {field}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     <div className="bg-slate-50/50 p-4 border border-slate-100 rounded-xl space-y-3">
                       <h5 className="font-bold text-xs text-slate-700">Clube & Acesso{!canEditAthleteClubCpfEmail && ' (exclusivo do gestor da franquia)'}</h5>

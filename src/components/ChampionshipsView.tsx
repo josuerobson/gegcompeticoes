@@ -7,6 +7,7 @@ import ClaimWeaponModal from './ClaimWeaponModal';
 import { resolveWeaponSerial, formatWeaponLabel, filterSelectableWeapons, filterThirdPartyWeapons, isWeaponClaimable } from '../utils/textSearch';
 import { computeRevenueBreakdown, computeTodasEtapasPrize } from '../utils/championshipFinance';
 import { formatDisplayDate, getDateYear } from '../utils/dateUtils';
+import { getMissingProfileFields } from '../utils/profileCompleteness';
 
 interface ChampionshipsProps {
   championships: Championship[];
@@ -1599,7 +1600,25 @@ export default function ChampionshipsView({
               </div>
               <div>
                 <h4 className="font-bold text-slate-900 text-sm">Cadastro incompleto</h4>
-                <p className="text-xs text-slate-500 mt-1">Complete seu cadastro para se inscrever em campeonatos. Saia da conta e finalize o cadastro na tela de entrada.</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Para se inscrever em campeonatos, acesse <strong>Perfil &gt; Meu Cadastro</strong> e preencha os campos obrigatórios abaixo:
+                </p>
+                {(() => {
+                  const missingFields = getMissingProfileFields(currentUser);
+                  if (missingFields.length === 0) return null;
+                  return (
+                    <div className="mt-3 bg-amber-50 border border-amber-200 rounded-xl p-3 text-left">
+                      <p className="text-[11px] font-bold text-amber-800 uppercase tracking-wide mb-1.5">Campos pendentes:</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {missingFields.map(field => (
+                          <span key={field} className="bg-white border border-amber-200 text-amber-900 text-[11px] font-semibold px-2 py-0.5 rounded-lg">
+                            {field}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
               <button
                 onClick={() => setShowProfileIncompleteNotice(false)}

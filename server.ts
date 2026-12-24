@@ -119,8 +119,46 @@ function recordSuccessfulLogin(ip: string, cleanCpf: string) {
 // state immediately, without needing a backfill migration.
 const USER_PROFILE_REQUIRED_COLUMNS = ['full_name', 'email', 'cpf', 'club_id', 'rg', 'phone', 'birth_date', 'address', 'city', 'state'];
 
+const USER_PROFILE_FIELD_LABELS: Array<{ key: keyof User; label: string }> = [
+  { key: 'fullName', label: 'Nome Completo' },
+  { key: 'email', label: 'E-mail' },
+  { key: 'cpf', label: 'CPF' },
+  { key: 'clubId', label: 'Clube de Filiação' },
+  { key: 'rg', label: 'RG' },
+  { key: 'phone', label: 'Telefone / Celular' },
+  { key: 'birthDate', label: 'Data de Nascimento' },
+  { key: 'address', label: 'Endereço' },
+  { key: 'city', label: 'Cidade' },
+  { key: 'state', label: 'UF / Estado' },
+];
+
+const CLUB_PROFILE_FIELD_LABELS: Array<{ key: keyof Club; label: string }> = [
+  { key: 'crNumber', label: 'CR do Clube' },
+  { key: 'responsibleName', label: 'Nome do Responsável' },
+  { key: 'phone', label: 'Telefone' },
+  { key: 'email', label: 'E-mail' },
+  { key: 'address', label: 'Endereço' },
+  { key: 'city', label: 'Cidade' },
+  { key: 'state', label: 'UF / Estado' },
+];
+
 function isUserRowProfileComplete(u: any): boolean {
   return USER_PROFILE_REQUIRED_COLUMNS.every(col => u[col] !== null && u[col] !== undefined && u[col] !== '');
+}
+
+async function getMissingRegistrationFields(user: User): Promise<string[]> {
+  if (user.role === 'club_admin' || user.role === 'master_admin') {
+    if (!user.clubId) return ['Dados do Clube'];
+    const clubRes = await pool.query('SELECT * FROM clubs WHERE id = $1', [user.clubId]);
+    if (clubRes.rows.length === 0) return ['Dados do Clube'];
+    const club = mapClub(clubRes.rows[0]);
+    return CLUB_PROFILE_FIELD_LABELS
+      .filter(f => club[f.key] === null || club[f.key] === undefined || String(club[f.key]).trim() === '')
+      .map(f => f.label);
+  }
+  return USER_PROFILE_FIELD_LABELS
+    .filter(f => user[f.key] === null || user[f.key] === undefined || String(user[f.key]).trim() === '')
+    .map(f => f.label);
 }
 
 // Gate usado antes de aceitar uma inscrição em campeonato. Para um atleta
@@ -1419,7 +1457,12 @@ app.post('/api/multi-championships/:id/register', requireAuth, async (req, res) 
     return res.status(400).json({ error: 'Modalidade, arma, origem da arma (própria, clube ou terceiro), CR e método de pagamento são obrigatórios.' });
   }
   if (!(await isRegistrationEligible(currentUser))) {
-    return res.status(403).json({ error: 'Complete seu cadastro antes de se inscrever.' });
+    const missing = await getMissingRegistrationFields(currentUser);
+    return res.status(403).json({
+      error: missing.length > 0
+        ? `Complete seu cadastro antes de se inscrever. Campos pendentes: ${missing.join(', ')}.`
+        : 'Complete seu cadastro antes de se inscrever.'
+    });
   }
   if (resolvedWeaponSource === 'terceiro') {
     const tpErr = await validateThirdPartyWeapon(pool, weaponId, currentUser.id, currentUser.cpf);
@@ -4891,7 +4934,12 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
   }
 
   if (!(await isRegistrationEligible(currentUser))) {
-    return res.status(403).json({ error: 'Complete seu cadastro antes de se inscrever em campeonatos.' });
+    const missing = await getMissingRegistrationFields(currentUser);
+    return res.status(403).json({
+      error: missing.length > 0
+        ? `Complete seu cadastro antes de se inscrever em campeonatos. Campos pendentes: ${missing.join(', ')}.`
+        : 'Complete seu cadastro antes de se inscrever em campeonatos.'
+    });
   }
   if (resolvedWeaponSource === 'terceiro') {
     const tpErr = await validateThirdPartyWeapon(pool, weaponId, currentUser.id, currentUser.cpf);

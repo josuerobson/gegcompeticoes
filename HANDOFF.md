@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat: permite alterar e copiar senha de login do clube no modal Editar Clube` |
-| Data/hora | 2026-12-24T16:32:00-03:00 |
+| Mensagem | `feat: exibe exatamente quais campos obrigatórios faltam no cadastro incompleto` |
+| Data/hora | 2026-12-24T16:43:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,15 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Alertas Explícitos de Campos Obrigatórios Pendentes no Cadastro (`src/utils/profileCompleteness.ts`, `ChampionshipsView.tsx`, `MemberProfile.tsx`, `AdminPanel.tsx`, `server.ts`)**:
+  - **Problema Reportado**: Quando um atleta estava com `isProfileComplete === false`, o sistema apenas exibia "Cadastro incompleto" (e em `ChampionshipsView.tsx` ainda instruía erroneamente a sair da conta), sem informar quais dos 10 campos obrigatórios (`full_name`, `email`, `cpf`, `club_id`, `rg`, `phone`, `birth_date`, `address`, `city`, `state`) estavam vazios.
+  - **Implementação**:
+    1. Criado helper central `getMissingProfileFields` em `src/utils/profileCompleteness.ts` espelhando exatamente `USER_PROFILE_REQUIRED_COLUMNS` / `isRegistrationEligible` de `server.ts`.
+    2. Atualizado o modal de bloqueio em `ChampionshipsView.tsx` para listar os campos pendentes e orientar o atleta a preenchê-los em **Perfil > Meu Cadastro**.
+    3. Adicionado alerta em `MemberProfile.tsx` (`Meu Cadastro`) e no modal **Editar Atleta** (`AdminPanel.tsx`) listando em tempo real os campos obrigatórios pendentes para liberar inscrições.
+    4. Atualizado `server.ts` (`getMissingRegistrationFields`) para retornar os campos pendentes nos erros 403 de `POST /api/championships/:id/register` e `POST /api/multi-championships/:id/register`.
+  - **O que NÃO fazer no futuro**: Nunca exibir mensagem genérica de "Cadastro incompleto" sem listar os campos pendentes calculados a partir da mesma lista de `USER_PROFILE_REQUIRED_COLUMNS`.
 
 - **Alteração e Cópia da Senha de Login do Clube no Modal "Editar Clube" (`src/components/AdminPanel.tsx`)**:
   - **Necessidade**: No menu `Gerenciamento Plataforma > Novo Clube`, ao clicar em `Editar` no cadastro de um clube, o gerenciador master precisava poder alterar a senha de login (`club_admin`) do clube e copiá-la facilmente para enviar ao clube (antes essa opção existia apenas no modal separado `Gerenciar Acesso` restrito a clubes `isPremium` e `master_admin`).
