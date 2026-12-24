@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `fix: exibe detalhes do desconto zerado ao tocar no R$ 0.00 no celular` |
-| Data/hora | 2026-12-22T10:02:00-03:00 |
+| Mensagem | `feat: permite alterar e copiar senha de login do clube no modal Editar Clube` |
+| Data/hora | 2026-12-24T16:32:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,14 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Alteração e Cópia da Senha de Login do Clube no Modal "Editar Clube" (`src/components/AdminPanel.tsx`)**:
+  - **Necessidade**: No menu `Gerenciamento Plataforma > Novo Clube`, ao clicar em `Editar` no cadastro de um clube, o gerenciador master precisava poder alterar a senha de login (`club_admin`) do clube e copiá-la facilmente para enviar ao clube (antes essa opção existia apenas no modal separado `Gerenciar Acesso` restrito a clubes `isPremium` e `master_admin`).
+  - **Implementação**:
+    1. Ao abrir o modal `Editar Clube` (`startEditingClub`), busca o `club_admin` atual via `onGetClubAdmin(club.id)` (com fallback em `users`) e exibe o login (`CNPJ`) e gestor atual.
+    2. Adicionada seção `Acesso e Senha de Login do Clube` no modal com campo opcional `Nova Senha de Login (opcional)`, botão de exibir/ocultar senha (`Eye`/`EyeOff`), botão `Gerar Senha` (gera senha aleatória legível de 8 caracteres) e botão `Copiar Acesso` (copia CNPJ de login + senha para a área de transferência).
+    3. Em `handleSaveEditClub`, após atualizar o cadastro via `onUpdateClub`, se uma nova senha foi preenchida, chama `onSetClubAdminCredentials` (`POST /api/admin/clubs/:id/admin-credentials`, protegido por `requireFranchiseAdmin`), atualizando a senha do `club_admin` existente ou criando o acesso caso ainda não exista.
+  - **O que NÃO fazer no futuro**: Não remover o uso de `onGetClubAdmin` ao abrir `Editar Clube`, pois clubes `isPremium` têm seus administradores isolados fora da lista global `users` do master.
 
 - **Aprovação Automática de Inscrições Zeradas (`R$ 0,00`) e Tooltip de Origem do Desconto no Financeiro (`server.ts`, `src/db.ts`, `src/components/AdminPanel.tsx`)**:
   - **Problema Reportado**: Inscrição feita pelo clube filiado com 100% de desconto do pacote legado (`Combo 2026` em `legacy_multi_discounts`) estava sendo gravada com `payment_status = 'pending'`, `payment_gateway = 'club_invoice'` e `club_owed_amount = 0.00`, ficando presa como `PENDENTE (FATURA CLUBE)` sem poder gerar PIX/fatura (`totalAmount <= 0`). Além disso, o gestor precisava visualizar quais outras inscrições do atleta geraram o desconto zerado.

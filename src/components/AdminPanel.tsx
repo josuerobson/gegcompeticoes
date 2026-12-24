@@ -11199,6 +11199,10 @@ export default function AdminPanel({
   const [savingEditClub, setSavingEditClub] = useState(false);
   const [editClubError, setEditClubError] = useState('');
   const [editClubSuccess, setEditClubSuccess] = useState(false);
+  const [editingClubAdmin, setEditingClubAdmin] = useState<User | null>(null);
+  const [editingClubPassword, setEditingClubPassword] = useState('');
+  const [showEditingClubPassword, setShowEditingClubPassword] = useState(false);
+  const [copiedClubAccess, setCopiedClubAccess] = useState(false);
 
   const handleCreateClubSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -11486,6 +11490,10 @@ export default function AdminPanel({
     setEditingClub(club);
     setEditClubError('');
     setEditClubSuccess(false);
+    setEditingClubAdmin(null);
+    setEditingClubPassword('');
+    setShowEditingClubPassword(false);
+    setCopiedClubAccess(false);
     setEditingClubForm({
       name: club.name || '',
       fantasyName: club.fantasyName || '',
@@ -11508,11 +11516,54 @@ export default function AdminPanel({
       longitude: club.longitude != null ? String(club.longitude) : '',
       checkinRadiusMeters: club.checkinRadiusMeters != null ? String(club.checkinRadiusMeters) : '500'
     });
+    if (onGetClubAdmin) {
+      onGetClubAdmin(club.id).then(admin => {
+        setEditingClubAdmin(admin);
+      });
+    } else {
+      const existingAdmin = users.find(u => u.clubId === club.id && u.role === 'club_admin') || null;
+      setEditingClubAdmin(existingAdmin);
+    }
+  };
+
+  const generateRandomClubPassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    let pwd = '';
+    for (let i = 0; i < 8; i++) {
+      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    setEditingClubPassword(pwd);
+    setShowEditingClubPassword(true);
+    setCopiedClubAccess(false);
+  };
+
+  const handleCopyClubAccess = () => {
+    const pwd = editingClubPassword.trim();
+    if (!pwd) return;
+    const cnpjLogin = editingClubForm.cnpj.trim() || editingClub?.cnpj || 'Não informado';
+    const text = `Acesso G&G Competições (${editingClubForm.name || editingClub?.name || 'Clube'}):\nLogin (CNPJ): ${cnpjLogin}\nSenha: ${pwd}`;
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopiedClubAccess(true);
+      setTimeout(() => setCopiedClubAccess(false), 2500);
+    }).catch(() => {});
   };
 
   const handleSaveEditClub = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingClub || !onUpdateClub) return;
+    const newPassword = editingClubPassword.trim();
+    const adminEmail = editingClubAdmin?.email || editingClubForm.email.trim();
+    if (newPassword) {
+      if (!editingClubForm.cnpj.trim()) {
+        setEditClubError('Informe o CNPJ do clube antes de definir a senha de login (o CNPJ é usado como usuário de acesso).');
+        return;
+      }
+      if (!adminEmail) {
+        setEditClubError('Informe o e-mail de contato do clube para definir a senha de login.');
+        return;
+      }
+    }
+
     setSavingEditClub(true);
     setEditClubError('');
     setEditClubSuccess(false);
@@ -11524,17 +11575,33 @@ export default function AdminPanel({
       delete fieldsToSend.annuityPrice;
     }
     const ok = await onUpdateClub(editingClub.id, fieldsToSend);
-    setSavingEditClub(false);
-    if (ok) {
-      setEditClubSuccess(true);
-      setTimeout(() => {
-        setEditClubSuccess(false);
-        setEditingClub(null);
-      }, 1200);
-      if (onRefreshData) await onRefreshData();
-    } else {
+    if (!ok) {
+      setSavingEditClub(false);
       setEditClubError('Erro ao atualizar cadastro do clube.');
+      return;
     }
+
+    if (newPassword && onSetClubAdminCredentials) {
+      const credResult = await onSetClubAdminCredentials(editingClub.id, {
+        fullName: editingClubAdmin?.fullName || editingClubForm.responsibleName.trim() || editingClubForm.name.trim(),
+        email: adminEmail,
+        password: newPassword
+      });
+      if (!credResult.user) {
+        setSavingEditClub(false);
+        setEditClubError(`Cadastro atualizado, mas houve erro ao alterar a senha de login: ${credResult.error || 'erro desconhecido'}`);
+        if (onRefreshData) await onRefreshData();
+        return;
+      }
+    }
+
+    setSavingEditClub(false);
+    setEditClubSuccess(true);
+    setTimeout(() => {
+      setEditClubSuccess(false);
+      setEditingClub(null);
+    }, 1200);
+    if (onRefreshData) await onRefreshData();
   };
 
   // Ativação de tenant (multi-tenancy) — promove um clube-membro a clube
@@ -14227,6 +14294,71 @@ export default function AdminPanel({
                       <MemberField label="Longitude" value={editingClubForm.longitude || ''} onChange={v => setEditingClubForm({ ...editingClubForm, longitude: v })} placeholder="Ex: -43.93778" />
                       <MemberField label="Raio Máximo Check-in (Metros)" type="number" value={editingClubForm.checkinRadiusMeters || '500'} onChange={v => setEditingClubForm({ ...editingClubForm, checkinRadiusMeters: v })} placeholder="Ex: 500" />
                     </div>
+
+                    {onSetClubAdminCredentials && (
+                      <div className="pt-3 border-t border-slate-100 space-y-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                            <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                            Acesso e Senha de Login do Clube
+                          </h4>
+                          <span className="text-[11px] text-slate-500 font-medium">
+                            Login (CNPJ): <strong className="text-slate-700">{editingClubForm.cnpj || 'Não informado'}</strong>
+                          </span>
+                        </div>
+                        <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+                          <p className="text-[11px] text-slate-600">
+                            {editingClubAdmin
+                              ? <>Gestor atual: <strong>{editingClubAdmin.fullName}</strong> ({editingClubAdmin.email}). Preencha abaixo apenas se desejar redefinir a senha de acesso do clube.</>
+                              : <>Nenhum administrador configurado ainda — ao informar uma nova senha e salvar, o login do clube será criado com o CNPJ e e-mail do cadastro.</>}
+                          </p>
+                          <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+                            <div className="flex-1 space-y-1">
+                              <label className="text-[10px] font-bold text-slate-500 uppercase block">Nova Senha de Login (opcional)</label>
+                              <div className="relative">
+                                <input
+                                  type={showEditingClubPassword ? 'text' : 'password'}
+                                  value={editingClubPassword}
+                                  onChange={(e) => {
+                                    setEditingClubPassword(e.target.value);
+                                    setCopiedClubAccess(false);
+                                  }}
+                                  placeholder="Deixe em branco para manter a senha atual"
+                                  className="w-full bg-white border border-slate-200 outline-none p-2.5 pr-9 rounded-xl focus:border-blue-500 text-xs text-slate-700"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowEditingClubPassword(prev => !prev)}
+                                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                                  title={showEditingClubPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                                >
+                                  {showEditingClubPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={generateRandomClubPassword}
+                                className="px-3 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                              >
+                                Gerar Senha
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleCopyClubAccess}
+                                disabled={!editingClubPassword.trim()}
+                                className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 disabled:opacity-50 border border-blue-200 text-blue-700 text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:cursor-not-allowed"
+                                title="Copiar CNPJ de login e senha para enviar ao clube"
+                              >
+                                {copiedClubAccess ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                                {copiedClubAccess ? 'Copiado!' : 'Copiar Acesso'}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {editClubSuccess && (
                       <div className="bg-emerald-50 text-emerald-800 p-3 rounded-xl flex items-center gap-2 text-xs font-semibold">
