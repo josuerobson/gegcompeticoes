@@ -5,7 +5,6 @@ export const USER_PROFILE_REQUIRED_FIELDS: Array<{ key: keyof User; label: strin
   { key: 'email', label: 'E-mail' },
   { key: 'cpf', label: 'CPF' },
   { key: 'clubId', label: 'Clube de Filiação' },
-  { key: 'rg', label: 'RG' },
   { key: 'phone', label: 'Telefone / Celular' },
   { key: 'birthDate', label: 'Data de Nascimento' },
   { key: 'address', label: 'Endereço' },

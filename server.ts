@@ -117,14 +117,13 @@ function recordSuccessfulLogin(ip: string, cleanCpf: string) {
 // the stored is_profile_complete column) so accounts that predate this check
 // — or were seeded/migrated with the flag hardcoded true — show their real
 // state immediately, without needing a backfill migration.
-const USER_PROFILE_REQUIRED_COLUMNS = ['full_name', 'email', 'cpf', 'club_id', 'rg', 'phone', 'birth_date', 'address', 'city', 'state'];
+const USER_PROFILE_REQUIRED_COLUMNS = ['full_name', 'email', 'cpf', 'club_id', 'phone', 'birth_date', 'address', 'city', 'state'];
 
 const USER_PROFILE_FIELD_LABELS: Array<{ key: keyof User; label: string }> = [
   { key: 'fullName', label: 'Nome Completo' },
   { key: 'email', label: 'E-mail' },
   { key: 'cpf', label: 'CPF' },
   { key: 'clubId', label: 'Clube de Filiação' },
-  { key: 'rg', label: 'RG' },
   { key: 'phone', label: 'Telefone / Celular' },
   { key: 'birthDate', label: 'Data de Nascimento' },
   { key: 'address', label: 'Endereço' },

@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat: exibe exatamente quais campos obrigatórios faltam no cadastro incompleto` |
-| Data/hora | 2026-12-24T16:43:00-03:00 |
+| Mensagem | `feat: remove obrigatoriedade do RG no cadastro completo do atleta` |
+| Data/hora | 2026-12-24T16:47:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,11 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Remoção da Obrigatoriedade do RG para Cadastro Completo do Atleta (`server.ts`, `src/utils/profileCompleteness.ts`)**:
+  - **Motivo**: Documentos de identidade novos (CIN) não possuem mais número de RG separado, fazendo com que atletas ficassem travados como "Cadastro incompleto" ao tentar se inscrever em campeonatos.
+  - **Implementação**: Removido `rg` de `USER_PROFILE_REQUIRED_COLUMNS` / `USER_PROFILE_FIELD_LABELS` em `server.ts` e de `USER_PROFILE_REQUIRED_FIELDS` em `src/utils/profileCompleteness.ts`. O campo `rg` continua disponível como opcional no cadastro e na edição.
+  - **O que NÃO fazer no futuro**: Não voltar a incluir `rg` como coluna obrigatória em `USER_PROFILE_REQUIRED_COLUMNS`.
 
 - **Alertas Explícitos de Campos Obrigatórios Pendentes no Cadastro (`src/utils/profileCompleteness.ts`, `ChampionshipsView.tsx`, `MemberProfile.tsx`, `AdminPanel.tsx`, `server.ts`)**:
   - **Problema Reportado**: Quando um atleta estava com `isProfileComplete === false`, o sistema apenas exibia "Cadastro incompleto" (e em `ChampionshipsView.tsx` ainda instruía erroneamente a sair da conta), sem informar quais dos 10 campos obrigatórios (`full_name`, `email`, `cpf`, `club_id`, `rg`, `phone`, `birth_date`, `address`, `city`, `state`) estavam vazios.
