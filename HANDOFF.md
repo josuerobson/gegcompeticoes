@@ -9,8 +9,8 @@ This is a knowledge-transfer document, not auto-loaded by Claude Code (unlike `C
 | Campo | Valor |
 |-------|-------|
 | Hash | `HEAD (main)` |
-| Mensagem | `feat: remove obrigatoriedade do RG no cadastro completo do atleta` |
-| Data/hora | 2026-12-24T16:47:00-03:00 |
+| Mensagem | `fix: corrige ReferenceError cob is not defined na inscrição de campeonato` |
+| Data/hora | 2026-12-24T17:14:00-03:00 |
 | Push feito? | ✅ Sim |
 | Deploy EasyPanel confirmado? | ⏳ Em andamento (auto-deploy via push único) |
 | Tarefa estava completa? | ✅ Sim |
@@ -57,6 +57,12 @@ Anyone can also self-register (no invite/approval needed): the landing page's "C
 - **`weaponType`/legacy free-text fields**: some older weapon rows may still have values in columns that the current form no longer collects (`weapon_type`) — harmless, just don't be surprised if you see them on old data.
 
 ## Decisions made this session, and why
+
+- **Correção de `ReferenceError: cob is not defined` em `POST /api/championships/:id/register` (`server.ts`)**:
+  - **Problema Reportado**: Ao clicar em "Confirmar e Pagar" na Ficha de Inscrição Oficial, a API retornava erro 500 `cob is not defined`.
+  - **Causa Raiz**: A variável `const cob` era declarada dentro do bloco `if (!isFree)` (`server.ts`), mas a resposta `res.status(201).json(...)` ao final da rota tentava ler `cob.pixCopiaECola` fora desse escopo (após já ter gravado a inscrição no banco).
+  - **Solução**: Alterada a resposta para retornar `pixCopiaECola: newReg.pixCopiaECola`, que já recebe `cob.pixCopiaECola` dentro do bloco `if (!isFree)` e fica `undefined` para inscrições gratuitas.
+  - **O que NÃO fazer no futuro**: Nunca referenciar variáveis `const`/`let` declaradas dentro de blocos condicionais na resposta final do endpoint.
 
 - **Remoção da Obrigatoriedade do RG para Cadastro Completo do Atleta (`server.ts`, `src/utils/profileCompleteness.ts`)**:
   - **Motivo**: Documentos de identidade novos (CIN) não possuem mais número de RG separado, fazendo com que atletas ficassem travados como "Cadastro incompleto" ao tentar se inscrever em campeonatos.

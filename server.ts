@@ -5075,7 +5075,7 @@ app.post('/api/championships/:id/register', requireAuth, async (req, res) => {
       client.release();
     }
 
-    res.status(201).json({ success: true, registration: newReg, pixCopiaECola: cob.pixCopiaECola });
+    res.status(201).json({ success: true, registration: newReg, pixCopiaECola: newReg.pixCopiaECola });
   } catch (err: any) {
     console.error('Register championship database error:', err);
     res.status(500).json({ error: err.message || 'Erro ao realizar inscrição.' });
